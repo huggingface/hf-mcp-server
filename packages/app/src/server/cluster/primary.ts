@@ -2,6 +2,7 @@ import cluster, { type Worker } from 'node:cluster';
 import { logger } from '../utils/logger.js';
 import '../utils/query-logger.js';
 import '../utils/skill-event-logger.js';
+import '../utils/mcp-event-logger.js';
 import { runtimeMetrics } from '../utils/runtime-metrics.js';
 import { startRuntimeSampleLogging, stopRuntimeSampleLogging } from '../utils/runtime-sample-logger.js';
 import { closeTransportLoggers } from '../utils/transport-loggers.js';
