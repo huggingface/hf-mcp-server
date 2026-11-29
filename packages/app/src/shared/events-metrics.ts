@@ -3,20 +3,18 @@ import type { TransportType } from './constants.js';
 export const EVENT_METRIC_METHODS = ['events/list', 'events/poll'] as const;
 export type EventMetricMethod = (typeof EVENT_METRIC_METHODS)[number];
 
-export const EVENT_METRIC_OUTCOMES = [
-	'ok',
-	'delivered',
-	'empty',
-	'truncated',
-	'auth_rejected',
-	'header_mismatch',
-	'not_found',
-	'forbidden',
-	'invalid_params',
-	'method_not_found',
-	'error',
-] as const;
-export type EventMetricOutcome = (typeof EVENT_METRIC_OUTCOMES)[number];
+export type EventMetricOutcome =
+	| 'ok'
+	| 'delivered'
+	| 'empty'
+	| 'truncated'
+	| 'auth_rejected'
+	| 'header_mismatch'
+	| 'not_found'
+	| 'forbidden'
+	| 'invalid_params'
+	| 'method_not_found'
+	| 'error';
 
 type EventsMetricsWindow = '15m' | '1h' | '24h';
 
@@ -43,7 +41,7 @@ export interface EventsMetricsCounts {
 	lastSeen: number | null;
 }
 
-export interface EventsDiscoverySummary {
+interface EventsDiscoverySummary {
 	/** Successful server/discover responses advertising io.modelcontextprotocol/events in the window. */
 	advertisedResponses: number;
 	/** Distinct self-reported (name, version) client pairs offered Events in the window. */

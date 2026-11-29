@@ -9,7 +9,7 @@ import {
 import { forward } from '../cluster/ipc.js';
 
 export const EVENTS_MAX_EVENTS = 10_000;
-export const EVENTS_MAX_DISCOVER_EVENTS = 10_000;
+const EVENTS_MAX_DISCOVER_EVENTS = 10_000;
 export const EVENTS_MAX_AGE_MS = 24 * 60 * 60 * 1000;
 const CLIENT_LIMIT = 128;
 const WINDOWS = { '15m': 15 * 60_000, '1h': 60 * 60_000, '24h': EVENTS_MAX_AGE_MS };
