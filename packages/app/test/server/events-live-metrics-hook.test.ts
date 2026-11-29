@@ -41,6 +41,10 @@ describe('MCP Events request & outcome classification', () => {
 			maxAgeMsSupplied: false,
 		});
 		expect(classifyMcpEventRequest({ method: 'tools/call', params: { name: 'hf_jobs' } })).toBeNull();
+		// JSON-RPC notifications (no id) are ignored rather than counted as successful requests.
+		expect(
+			classifyMcpEventRequest({ jsonrpc: '2.0', method: 'events/poll', params: { name: 'job.status_changed' } })
+		).toBeNull();
 	});
 
 	it('classifies poll delivery, truncation, empty polls, and JSON-RPC error codes', () => {
@@ -100,6 +104,14 @@ describe('MCP Events request & outcome classification', () => {
 				response: { isError: true, jsonRpcErrorCode: -32601 },
 			})
 		).toBe('method_not_found');
+		// 202 acknowledgements or responses without an events array are not counted as successful polls.
+		expect(
+			classifyMcpEventOutcome({
+				methodName: 'events/poll',
+				httpStatus: 202,
+				response: { isError: false },
+			})
+		).toBe('error');
 	});
 });
 

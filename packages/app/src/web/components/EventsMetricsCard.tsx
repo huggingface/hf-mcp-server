@@ -164,7 +164,9 @@ export function EventsMetricsSnapshot({ metrics }: { metrics: EventsMetricsRespo
 						<MetricTile
 							label="Capability advertised"
 							value={live.discovery.advertisedResponses}
-							detail={`${live.discovery.uniqueClients} distinct clients · Last: ${when(live.discovery.lastAdvertised)}`}
+							detail={`${live.discovery.uniqueClients} distinct clients · Last: ${when(live.discovery.lastAdvertised)}${
+								live.discovery.truncated ? ' (window truncated)' : ''
+							}`}
 						/>
 						<MetricTile
 							label="Event requests"

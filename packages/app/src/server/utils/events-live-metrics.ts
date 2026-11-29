@@ -108,12 +108,14 @@ export class EventsLiveMetrics {
 	private discoveries: LiveDiscoverAdvertisement[] = [];
 	private readonly startedAt: number;
 	private capacityFloor: number;
+	private discoverCapacityFloor: number;
 	private capacityEvictions = 0;
 	private expiredEvents = 0;
 
 	constructor(private readonly now: () => number = Date.now) {
 		this.startedAt = now();
 		this.capacityFloor = this.startedAt;
+		this.discoverCapacityFloor = this.startedAt;
 	}
 
 	private prune(now: number): void {
@@ -155,7 +157,8 @@ export class EventsLiveMetrics {
 		const at = this.now();
 		this.prune(at);
 		if (this.discoveries.length === EVENTS_MAX_DISCOVER_EVENTS) {
-			this.discoveries.shift();
+			const removed = this.discoveries.shift();
+			if (removed) this.discoverCapacityFloor = Math.max(this.discoverCapacityFloor, removed.at + 1);
 		}
 		this.discoveries.push({
 			at,
@@ -169,6 +172,7 @@ export class EventsLiveMetrics {
 		this.prune(now);
 		const windowStart = now - WINDOWS[filters.window];
 		const availableSince = Math.max(this.startedAt, this.capacityFloor, now - EVENTS_MAX_AGE_MS);
+		const discoverAvailableSince = Math.max(this.startedAt, this.discoverCapacityFloor, now - EVENTS_MAX_AGE_MS);
 		const client = filters.client.toLowerCase();
 
 		const selectedDiscoveries = this.discoveries.filter(
@@ -250,6 +254,7 @@ export class EventsLiveMetrics {
 				advertisedResponses: selectedDiscoveries.length,
 				uniqueClients: advertisedByClient.size,
 				lastAdvertised,
+				truncated: windowStart < discoverAvailableSince,
 			},
 			byClient: [...clients.values()],
 			byMethod: [...methods.values()],

@@ -47,6 +47,8 @@ interface EventsDiscoverySummary {
 	/** Distinct self-reported (name, version) client pairs offered Events in the window. */
 	uniqueClients: number;
 	lastAdvertised: number | null;
+	/** Requested window extends before complete discovery coverage (startup or capacity eviction). */
+	truncated: boolean;
 }
 
 export interface EventsLiveMetricsSnapshot {

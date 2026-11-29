@@ -32,7 +32,7 @@ function fixture(): EventsMetricsResponse {
 			windowStart: 0,
 			windowEnd: 120_000,
 			totals: { ...counts, listRequests: 1, pollRequests: 4, requestsPerMinute: 5 / 60 },
-			discovery: { advertisedResponses: 3, uniqueClients: 2, lastAdvertised: 60_000 },
+			discovery: { advertisedResponses: 3, uniqueClients: 2, lastAdvertised: 60_000, truncated: false },
 			byClient: [{ ...counts, name: '<script>agent</script>', version: '1.0', advertisedCount: 2 }],
 			byMethod: [{ ...counts, method: 'events/poll' }],
 			byEventName: [{ ...counts, eventName: 'job.status_changed' }],

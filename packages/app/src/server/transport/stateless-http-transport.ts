@@ -188,6 +188,9 @@ export function classifyMcpEventRequest(requestBody: unknown): ClassifiedMcpEven
 	if (typeof requestBody !== 'object' || requestBody === null || Array.isArray(requestBody)) {
 		return null;
 	}
+	if (isJSONRPCNotification(requestBody)) {
+		return null;
+	}
 	const body = requestBody as JsonRpcRequestBody;
 	const cursorSupplied = body.params?.cursor !== undefined && body.params?.cursor !== null;
 	const maxAgeMsSupplied = body.params?.maxAgeMs !== undefined;
@@ -221,10 +224,10 @@ export function classifyMcpEventOutcome(options: {
 }): EventMetricOutcome {
 	if (options.overrideOutcome) return options.overrideOutcome;
 	const { methodName, httpStatus, response } = options;
-	if (httpStatus < 400 && response?.isError === false) {
+	if (httpStatus < 400 && httpStatus !== 202 && response?.isError === false && response.eventsCount !== undefined) {
 		if (methodName === 'events/list') return 'ok';
 		if (response.eventsTruncated === true) return 'truncated';
-		return (response.eventsCount ?? 0) > 0 ? 'delivered' : 'empty';
+		return response.eventsCount > 0 ? 'delivered' : 'empty';
 	}
 	switch (response?.jsonRpcErrorCode) {
 		case HEADER_MISMATCH:
@@ -1131,7 +1134,7 @@ export class StatelessHttpTransport extends BaseTransport {
 					clientInfo,
 				},
 				undefined,
-				'auth_rejected'
+				statusCode === 503 ? 'error' : 'auth_rejected'
 			);
 			if (statusCode === 401) res.set('WWW-Authenticate', buildOAuthResourceHeader(req));
 			res.status(statusCode).send(statusCode === 503 ? 'Service Unavailable' : 'Unauthorized');

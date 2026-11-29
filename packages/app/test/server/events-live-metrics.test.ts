@@ -96,6 +96,7 @@ describe('EventsLiveMetrics', () => {
 			advertisedResponses: 3,
 			uniqueClients: 2,
 			lastAdvertised: 1_700_000_000_000,
+			truncated: true,
 		});
 		expect(snap.totals).toMatchObject({
 			requests: 5,
