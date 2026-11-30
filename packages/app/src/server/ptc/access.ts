@@ -1,15 +1,16 @@
-import type { PtcAccess } from '@llmindset/hf-mcp';
+import { ptcAccessTier, resolveAuthCapabilities, type AuthCapabilities, type PtcAccessTier } from '@llmindset/hf-mcp';
 import type { HfWhoamiResponse } from '../utils/hf-whoami-client.js';
 
 /**
- * Listing policy: every tool the token can use is listed; clients search them.
- * - no token                         -> anonymous
- * - token the server could not verify -> authenticated (read tools only)
- * - token reported as read-only       -> authenticated
- * - any other verified token          -> write (Hub still enforces per call)
+ * Resolve fine-grained PTC capabilities from the supplied token and Hub whoami response.
  */
-export function ptcAccess(hfToken: string | undefined, user: HfWhoamiResponse | undefined): PtcAccess {
-	if (!hfToken) return 'anonymous';
-	if (!user) return 'authenticated';
-	return user.auth.accessToken?.role === 'read' ? 'authenticated' : 'write';
+export function ptcCapabilities(hfToken: string | undefined, user: HfWhoamiResponse | undefined): AuthCapabilities {
+	return resolveAuthCapabilities(hfToken, user);
+}
+
+/**
+ * Collapse resolved capabilities into the coarse 3-bucket tier used for aggregate PTC metrics.
+ */
+export function ptcAccess(hfToken: string | undefined, user: HfWhoamiResponse | undefined): PtcAccessTier {
+	return ptcAccessTier(resolveAuthCapabilities(hfToken, user));
 }

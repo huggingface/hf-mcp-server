@@ -20,6 +20,7 @@ const FINE_GRAINED_ENTITY_TYPES = new Set([
 	'dataset',
 	'space',
 	'bucket',
+	'container',
 	'kernel',
 	'collection',
 	'org',
@@ -27,10 +28,20 @@ const FINE_GRAINED_ENTITY_TYPES = new Set([
 	'resource-group',
 	'oauth-app',
 ]);
-const APP_ENTITY_TYPES = new Set(['model', 'dataset', 'space', 'bucket', 'kernel', 'org']);
+const APP_ENTITY_TYPES = new Set(['model', 'dataset', 'space', 'bucket', 'container', 'kernel', 'org']);
 
 type RawFineGrainedEntityType =
-	'model' | 'dataset' | 'space' | 'bucket' | 'kernel' | 'collection' | 'org' | 'user' | 'resource-group' | 'oauth-app';
+	| 'model'
+	| 'dataset'
+	| 'space'
+	| 'bucket'
+	| 'container'
+	| 'kernel'
+	| 'collection'
+	| 'org'
+	| 'user'
+	| 'resource-group'
+	| 'oauth-app';
 type AppEntityType = NonNullable<AppEntity['type']>;
 
 function asRecord(value: unknown): Record<string, unknown> | undefined {

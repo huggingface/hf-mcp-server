@@ -25,6 +25,7 @@ const fineGrainedEntityTypeSchema = z.enum([
 	'dataset',
 	'space',
 	'bucket',
+	'container',
 	'kernel',
 	'collection',
 	'org',
@@ -69,7 +70,7 @@ const authenticationSchema = z.looseObject({
 });
 
 const appScopeEntitySchema = z.looseObject({
-	type: z.enum(['model', 'dataset', 'space', 'bucket', 'kernel', 'org']),
+	type: z.enum(['model', 'dataset', 'space', 'bucket', 'container', 'kernel', 'org']),
 	name: nonEmptyStringSchema,
 });
 

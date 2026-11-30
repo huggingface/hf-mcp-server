@@ -31,16 +31,24 @@ describe('McpApiClient fallback settings', () => {
 		expect(settings.spaceTools).toEqual([]);
 	});
 
-	it('returns built-in tool settings from the settings API', async () => {
-		vi.stubGlobal(
-			'fetch',
-			vi.fn<typeof fetch>().mockResolvedValue(
+	it('extracts recognized experimental feature flags, preserves saved spaceTools, and respects explicit experimental: [] over legacy builtInTools', async () => {
+		const savedSpace = { _id: '1', name: 'legacy/space', subdomain: 'legacy-space', emoji: '🧪' };
+		const fetchMock = vi
+			.fn<typeof fetch>()
+			.mockResolvedValueOnce(
 				Response.json({
-					builtInTools: [HF_FS_TOOL_ID],
-					spaceTools: [],
+					experimental: ['exp_feature_a', 'unknown_flag'],
+					spaceTools: [savedSpace],
 				})
 			)
-		);
+			.mockResolvedValueOnce(
+				Response.json({
+					experimental: [],
+					builtInTools: ['exp_feature_a'],
+					spaceTools: [],
+				})
+			);
+		vi.stubGlobal('fetch', fetchMock);
 		const client = new McpApiClient(
 			{
 				type: 'external',
@@ -50,8 +58,15 @@ describe('McpApiClient fallback settings', () => {
 			transportInfo
 		);
 
-		const settings = await client.getSettings();
+		const settings = await client.getSettings(undefined, ['exp_feature_a']);
+		expect(settings.experimental).toEqual(['exp_feature_a']);
+		expect(settings.builtInTools).toContain('exp_feature_a');
+		expect(settings.builtInTools).not.toContain('unknown_flag');
+		expect(settings.spaceTools).toEqual([savedSpace]);
 
-		expect(settings.builtInTools).toEqual([HF_FS_TOOL_ID]);
+		// Explicit empty experimental array must win over legacy builtInTools
+		const optedOut = await client.getSettings(undefined, ['exp_feature_a']);
+		expect(optedOut.experimental).toEqual([]);
+		expect(optedOut.builtInTools).not.toContain('exp_feature_a');
 	});
 });

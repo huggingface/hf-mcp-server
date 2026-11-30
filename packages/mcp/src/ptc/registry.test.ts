@@ -1,6 +1,7 @@
 import { describe, expect, it } from 'vitest';
 import { z } from 'zod';
-import { PTC_FAMILIES, PTC_INSTRUCTIONS, PTC_TOOLS, PTC_TOOL_NAMES, ptcToolsForAccess } from './index.js';
+import { PTC_FAMILIES, PTC_INSTRUCTIONS, PTC_TOOLS, PTC_TOOL_NAMES, ptcToolsForCapabilities } from './index.js';
+import { ANONYMOUS_CAPABILITIES, FULL_WRITE_CAPABILITIES } from '../whoami/capabilities.js';
 
 describe('PTC registry', () => {
 	it('has unique hf_ names, known families and strict object schemas', () => {
@@ -21,15 +22,16 @@ describe('PTC registry', () => {
 		}
 	});
 
-	it('never mixes read-only with destructive annotations, and only lists writes for write access', () => {
+	it('never mixes read-only with destructive annotations, and gates mutating tools on write capabilities', () => {
+		const writeAccesses = new Set(['repo_create', 'repo_write', 'jobs_write']);
 		for (const tool of PTC_TOOLS) {
 			expect(tool.annotations.readOnlyHint && tool.annotations.destructiveHint, tool.name).toBe(false);
 			if (!tool.annotations.readOnlyHint && tool.name !== 'hf_space_invoke')
-				expect(tool.access, tool.name).toBe('write');
+				expect(writeAccesses.has(tool.access), tool.name).toBe(true);
 		}
-		const anonymous = ptcToolsForAccess('anonymous');
+		const anonymous = ptcToolsForCapabilities(ANONYMOUS_CAPABILITIES);
 		expect(anonymous.every((tool) => tool.access === 'anonymous')).toBe(true);
-		expect(ptcToolsForAccess('write')).toHaveLength(PTC_TOOLS.length);
+		expect(ptcToolsForCapabilities(FULL_WRITE_CAPABILITIES)).toHaveLength(PTC_TOOLS.length);
 	});
 
 	it('keeps the server instructions to one rule-only line without tool names', () => {

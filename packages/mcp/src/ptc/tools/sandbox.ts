@@ -662,7 +662,7 @@ export function createSandboxTools(deps: SandboxDeps = {}): readonly PtcTool[] {
 				'Sandbox: Create a Hugging Face sandbox (cloud shell, dev container) on CPU or GPU hardware. Choose a Docker image, idle lifetime and optional volume mounts. Returns a sandbox handle and readiness flag. Consumes paid compute billed to the owning user or organization while running.',
 			input: createInput,
 			output: createOutput,
-			access: 'write',
+			access: 'jobs_write',
 			annotations: DESTRUCTIVE,
 			run: async (input, ctx) => {
 				const sandbox = open('hf_sandbox_create', ctx);
@@ -715,7 +715,7 @@ export function createSandboxTools(deps: SandboxDeps = {}): readonly PtcTool[] {
 				'Sandbox: Check Hugging Face sandbox status, server health and background processes by handle. Returns job stage, hardware flavor, image, idle lifetime and volume mounts, plus detached process IDs, tags, running states and exit codes when process listing is available.',
 			input: statusInput,
 			output: statusOutput,
-			access: 'write',
+			access: 'jobs_write',
 			annotations: READ_ONLY,
 			run: async (input, ctx) => {
 				requireToken(ctx);
@@ -788,7 +788,7 @@ export function createSandboxTools(deps: SandboxDeps = {}): readonly PtcTool[] {
 				'Sandbox: Stop and terminate a Hugging Face sandbox by its handle. Ends the sandbox and returns termination confirmation, the sandbox ID, the underlying job ID and a link to its job page.',
 			input: terminateInput,
 			output: terminateOutput,
-			access: 'write',
+			access: 'jobs_write',
 			annotations: DESTRUCTIVE,
 			run: async (input, ctx) => {
 				const sandbox = open('hf_sandbox_terminate', ctx, input.sandbox);
@@ -804,7 +804,7 @@ export function createSandboxTools(deps: SandboxDeps = {}): readonly PtcTool[] {
 				'Sandbox: Run a shell command in an existing Hugging Face sandbox using /bin/sh, with pipes and redirects. Returns exit code, stdout and stderr, or starts a background process and returns its ID. Choose a working directory and command environment. Commands can modify or delete sandbox data.',
 			input: execInput,
 			output: execOutput,
-			access: 'write',
+			access: 'jobs_write',
 			annotations: DESTRUCTIVE,
 			run: async (input, ctx) => {
 				if (!input.detach && input.timeout !== undefined && input.timeout > MAX_FOREGROUND_TIMEOUT) {
@@ -876,7 +876,7 @@ export function createSandboxTools(deps: SandboxDeps = {}): readonly PtcTool[] {
 				'Sandbox: Kill a background process in a Hugging Face sandbox by process ID or tag. A tag stops every matching process. Returns the killed process records and match method; the sandbox itself keeps running.',
 			input: killInput,
 			output: killOutput,
-			access: 'write',
+			access: 'jobs_write',
 			annotations: DESTRUCTIVE,
 			run: async (input, ctx) => {
 				const sandbox = open('hf_sandbox_kill', ctx, input.sandbox);
@@ -902,7 +902,7 @@ export function createSandboxTools(deps: SandboxDeps = {}): readonly PtcTool[] {
 				'Sandbox: Read a Hugging Face sandbox file, list a directory or inspect a path by absolute sandbox path. Returns file bytes as UTF-8 text or base64, directory entries, or existence, type, size and mode. File reads return a continuation offset for chunked access.',
 			input: fsReadInput,
 			output: fsReadOutput,
-			access: 'write',
+			access: 'jobs_write',
 			annotations: READ_ONLY,
 			run: async (input, ctx) => {
 				const sandbox = open('hf_sandbox_fs_read', ctx, input.sandbox);
@@ -979,7 +979,7 @@ export function createSandboxTools(deps: SandboxDeps = {}): readonly PtcTool[] {
 				'Sandbox: Write a Hugging Face sandbox file from text or base64 content at an absolute sandbox path. Create or overwrite files, create directories, or delete files and recursively remove directory contents. Overwrites replace existing file content. Returns completion and, for writes, bytes written.',
 			input: fsWriteInput,
 			output: fsWriteOutput,
-			access: 'write',
+			access: 'jobs_write',
 			annotations: DESTRUCTIVE,
 			run: async (input, ctx) => {
 				const sandbox = open('hf_sandbox_fs_write', ctx, input.sandbox);

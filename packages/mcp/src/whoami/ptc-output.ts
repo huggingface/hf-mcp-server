@@ -45,6 +45,7 @@ const fineGrainedSchema = z
 								'dataset',
 								'space',
 								'bucket',
+								'container',
 								'kernel',
 								'collection',
 								'org',
@@ -90,7 +91,7 @@ const credentialSchema = z.discriminatedUnion('type', [
 			entities: z.array(
 				z
 					.object({
-						type: z.enum(['model', 'dataset', 'space', 'bucket', 'kernel', 'org']).optional(),
+						type: z.enum(['model', 'dataset', 'space', 'bucket', 'container', 'kernel', 'org']).optional(),
 						name: nonEmpty,
 					})
 					.strict()

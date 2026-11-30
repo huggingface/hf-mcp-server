@@ -424,7 +424,7 @@ Call this tool with:
 - Filter ps/scheduled ps with \`labels: {"name": "my-job"}\`. All supplied labels must match.
 - update-labels/scheduled update-labels replace all user labels, including the name; omitted labels are removed and \`{}\` clears them.
 
-- The uv-scripts organisation contains examples for common tasks. hub_repo_search {"repo_types":["dataset"],"author":"uv-scripts"}
+- The uv-scripts organisation contains examples for common tasks. Inspect them with \`hf_fs\` (\`ls hf://datasets/uv-scripts\`) or \`hub_repo_details\`.
 - Jobs default to non-detached mode (tail logs for up to ${DEFAULT_LOG_WAIT_SECONDS}s or until completion). Set \`detach: true\` to return immediately.
 - Prefer array commands to avoid shell parsing surprises
 - To access private Hub assets, include \`secrets: { "HF_TOKEN": "$HF_TOKEN" }\` (or \`${'${HF_TOKEN}'}\`) to inject your auth token.

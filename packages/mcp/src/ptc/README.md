@@ -12,7 +12,7 @@ Plan, parity matrix and tool-search evidence: maintained in the companion `hf-mc
 
 | Path                | Purpose                                                                                                                            |
 | ------------------- | ---------------------------------------------------------------------------------------------------------------------------------- |
-| `index.ts`          | Registry: `PTC_TOOLS`, `getPtcTool`, `ptcToolsForAccess`, public exports                                                           |
+| `index.ts`          | Registry: `PTC_TOOLS`, `getPtcTool`, `ptcToolsForCapabilities`, public exports                                                     |
 | `instructions.ts`   | The one-line PTC server instructions (see the comment for why it is one line)                                                      |
 | `core/tool.ts`      | `definePtcTool`, `callPtcTool`, `PtcContext`, `PtcResult`, access levels, annotation presets                                       |
 | `core/errors.ts`    | `PtcError` (sanitized, coded), `ptcHttpError`, `toPtcError`                                                                        |
@@ -35,9 +35,9 @@ Plan, parity matrix and tool-search evidence: maintained in the companion `hf-mc
   given or tool-defined name and skipping names two arguments could claim; they report unknown/missing arguments with
   the valid names and the field doc. It also lists the input schema without
   `$schema` and zod's ±(2^53−1) integer bounds. Input field docs are capped at 80 chars (`registry.test.ts`).
-- **Access** (listing is filtered on token permission only):
-  `anonymous` (public reads, and hf_whoami, which reports signed out), `authenticated` (needs any token: job reads),
-  `write` (creates, writes, runs or spends: repo create/write, job run/cancel, sandboxes).
+- **Access** (listing is filtered on resolved `AuthCapabilities` only):
+  `anonymous` (public reads, and hf_whoami, which reports signed out), `jobs_read` (job listing/inspect/logs),
+  `repo_create` (`hf_repo_create`), `repo_write` (`hf_repo_write_files`), and `jobs_write` (job mutations and sandboxes).
 - **Annotations**: `READ_ONLY`, `MUTATING` or `DESTRUCTIVE` from `core/tool.ts`. Never mix
   destructive and benign actions in one tool. A tool that can start paid compute (job run/schedule,
   `hf_job_update` run_now, sandboxes) or delete/overwrite data is `DESTRUCTIVE`, so clients confirm

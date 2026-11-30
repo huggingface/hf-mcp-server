@@ -19,11 +19,20 @@ export const PTC_FAMILIES = [
 export type PtcFamily = (typeof PTC_FAMILIES)[number];
 
 /**
- * Listing policy for the PTC bouquet: every tool the token can use is listed and
- * clients search them. `anonymous` < `authenticated` (any token) < `write`
- * (any token not reported as read-only). The Hub still enforces permissions per call.
+ * Capability requirement for listing a PTC tool.
+ *
+ * - `anonymous`: always listed (public/read tools)
+ * - `repo_create`: requires repo creation capability (`canCreateRepos`)
+ * - `repo_write`: requires repo file write capability (`canWriteFiles`)
+ * - `jobs_read`: requires jobs read capability (`canReadJobs`)
+ * - `jobs_write`: requires jobs & sandbox management capability (`canManageJobsAndSandboxes`)
+ *
+ * The Hub still enforces permissions per call.
  */
-export type PtcAccess = 'anonymous' | 'authenticated' | 'write';
+export type PtcAccess = 'anonymous' | 'repo_create' | 'repo_write' | 'jobs_read' | 'jobs_write';
+
+/** Summary access tier used for aggregate PTC request metrics. */
+export type PtcAccessTier = 'anonymous' | 'authenticated' | 'write';
 
 export interface PtcProgress {
 	progress: number;

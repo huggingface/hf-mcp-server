@@ -38,6 +38,7 @@ const fineGrainedEntityTypeSchema = z.enum([
 	'dataset',
 	'space',
 	'bucket',
+	'container',
 	'kernel',
 	'collection',
 	'org',
@@ -106,7 +107,7 @@ const oauthCredentialSchema = z
 
 const appEntitySchema = z
 	.object({
-		type: z.enum(['model', 'dataset', 'space', 'bucket', 'kernel', 'org']).optional(),
+		type: z.enum(['model', 'dataset', 'space', 'bucket', 'container', 'kernel', 'org']).optional(),
 		name: z.string().min(1),
 	})
 	.strict();

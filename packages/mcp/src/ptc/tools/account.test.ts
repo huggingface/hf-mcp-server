@@ -715,9 +715,10 @@ describe('hf_repo_write_files', () => {
 		expect(String((error as Error).message)).not.toContain(TOKEN);
 	});
 
-	it('declares write access and destructive annotations', () => {
-		expect(tool('hf_repo_write_files').access).toBe('write');
+	it('declares capability-scoped access and destructive annotations', () => {
+		expect(tool('hf_repo_write_files').access).toBe('repo_write');
 		expect(tool('hf_repo_write_files').annotations.destructiveHint).toBe(true);
+		expect(tool('hf_repo_create').access).toBe('repo_create');
 		expect(tool('hf_repo_create').annotations.destructiveHint).toBe(false);
 		expect(tool('hf_whoami').access).toBe('anonymous');
 		for (const t of ACCOUNT_TOOLS) {

@@ -25,7 +25,7 @@ function register(): Map<string, Registered> {
 	} as unknown as McpServer;
 	registerPtcTools(server, {
 		hfToken: 'hf_writetoken123456',
-		user: { name: 'alice', auth: { accessToken: { role: 'write' } } } as never,
+		user: { name: 'alice', auth: { type: 'access_token', accessToken: { role: 'write' } } } as never,
 		disabledTools: new Set(),
 		logOptions: {},
 	});

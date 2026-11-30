@@ -18,23 +18,19 @@ async def main():
 
         # anonymous tool calling
         await agent.anon("***CALL_TOOL hf_whoami {}")
-        await agent.anon("***CALL_TOOL hub_repo_search {}")
-        await agent.anon('***CALL_TOOL hub_repo_search {"repo_types": ["model"], "author": "zai-org", "limit": 3}')
-        await agent.anon('***CALL_TOOL hub_repo_search {"repo_types": ["dataset"], "author": "zai-org", "limit": 3}')
-        await agent.anon('***CALL_TOOL hub_repo_search {"repo_types": ["space"], "query": "evalstate", "limit": 3}')
+        await agent.anon('***CALL_TOOL hub_repo_details {"repo_ids": ["huggingface/transformers"]}')
+        await agent.anon('***CALL_TOOL hf_fs {"cmd": "search", "args": ["hf://models", "qwen"]}')
         await agent.anon('***CALL_TOOL hf_fs {"cmd": "search", "args": ["hf://docs", "transformers"]}')
 
         # authenticated test account
         await agent.DVe0UTvm4('***CALL_TOOL hf_fs {"cmd": "search", "args": ["hf://docs", "transformers"]}')
-        await agent.DVe0UTvm4('***CALL_TOOL hub_repo_search {"repo_types": ["model"], "query": "qwen"}')
-
+        await agent.DVe0UTvm4('***CALL_TOOL hub_repo_details {"repo_ids": ["Qwen/Qwen2.5-7B-Instruct"]}')
 
         # authenticated, all tools (excluding duplicate space for now)
         await agent.all('***CALL_TOOL hub_repo_details {"repo_ids": ["huggingface/transformers"]}')
-        await agent.all('***CALL_TOOL hub_repo_search {"repo_types": ["dataset"], "query": "qwen"}')
+        await agent.all('***CALL_TOOL hf_fs {"cmd": "search", "args": ["hf://datasets", "qwen"]}')
         await agent.all('***CALL_TOOL hf_fs {"cmd": "search", "args": ["hf://docs", "transformers"]}')
         await agent.all('***CALL_TOOL hf_fs {"cmd": "search", "args": ["hf://papers", "llama"]}')
-        await agent.all('***CALL_TOOL hub_repo_search {"repo_types": ["space"], "author": "huggingface"}')
 
 if __name__ == "__main__":
     asyncio.run(main())

@@ -1,3 +1,4 @@
+import { authCapabilitiesFingerprint, resolveAuthCapabilities } from '@llmindset/hf-mcp';
 import { isPtcProfile, validatePtcMix } from '../ptc/profile.js';
 import { eventsLiveMetrics } from '../utils/events-live-metrics.js';
 import { skillsLiveMetrics, isSkillDocumentUri } from '../utils/skills-live-metrics.js';
@@ -1057,14 +1058,24 @@ export class StatelessHttpTransport extends BaseTransport {
 	private resolveDefinitionTags(
 		headers: Record<string, string>,
 		requestBody: unknown,
-		context: { userName?: string; clientName?: string; protocolVersion?: string }
+		context: {
+			userName?: string;
+			authenticatedUser?: ServerRequestContext['authenticatedUser'];
+			clientName?: string;
+			protocolVersion?: string;
+		}
 	): { policy?: DefinitionTagsPolicy; checkedCall: boolean; stale?: StaleTags } {
 		const base = definitionTagsPolicy(headers);
 		if (!base) return { checkedCall: false };
+		const { hfToken } = extractAuthBouquetAndMix(headers);
+		const capabilityFingerprint = authCapabilitiesFingerprint(
+			resolveAuthCapabilities(hfToken, context.authenticatedUser)
+		);
 		const memoKey = definitionTagsMemoKey({
 			headers,
 			salt: base.salt,
 			userName: context.userName,
+			capabilityFingerprint,
 			clientName: context.clientName,
 			protocolVersion: context.protocolVersion,
 			disabledTools: process.env.DISABLE_TOOLS,
@@ -1198,6 +1209,7 @@ export class StatelessHttpTransport extends BaseTransport {
 			stale: staleTags,
 		} = this.resolveDefinitionTags(headers, requestBody, {
 			userName: authResult.authenticatedUser?.name,
+			authenticatedUser: authResult.authenticatedUser,
 			clientName: clientInfo?.name,
 			protocolVersion,
 		});
@@ -1512,6 +1524,7 @@ export class StatelessHttpTransport extends BaseTransport {
 			stale: staleTags,
 		} = this.resolveDefinitionTags(headers, requestBody, {
 			userName: authResult.authenticatedUser?.name,
+			authenticatedUser: authResult.authenticatedUser,
 			clientName: protocolClientInfo?.name,
 			protocolVersion,
 		});

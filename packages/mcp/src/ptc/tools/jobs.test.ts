@@ -675,13 +675,13 @@ describe('hf_job_get / logs / cancel / update', () => {
 			JOBS_TOOLS.map((t) => [t.name, [t.access, t.annotations.destructiveHint, t.annotations.readOnlyHint]])
 		);
 		expect(meta).toEqual({
-			hf_job_run: ['write', true, false],
-			hf_job_schedule: ['write', true, false],
-			hf_jobs_list: ['authenticated', false, true],
-			hf_job_get: ['authenticated', false, true],
-			hf_job_logs: ['authenticated', false, true],
-			hf_job_cancel: ['write', true, false],
-			hf_job_update: ['write', true, false],
+			hf_job_run: ['jobs_write', true, false],
+			hf_job_schedule: ['jobs_write', true, false],
+			hf_jobs_list: ['jobs_read', false, true],
+			hf_job_get: ['jobs_read', false, true],
+			hf_job_logs: ['jobs_read', false, true],
+			hf_job_cancel: ['jobs_write', true, false],
+			hf_job_update: ['jobs_write', true, false],
 		});
 		for (const t of JOBS_TOOLS) {
 			expect(t.description.length).toBeGreaterThanOrEqual(150);

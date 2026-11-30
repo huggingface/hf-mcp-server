@@ -28,7 +28,8 @@ export function registerProxyToolsFromConfig(
 	configs: ProxyToolDefinition[],
 	hfToken: string | undefined,
 	enabledToolIds?: string[],
-	baseLoggingOptions?: QueryLoggerOptions
+	baseLoggingOptions?: QueryLoggerOptions,
+	isVerified: boolean = Boolean(hfToken)
 ): void {
 	if (configs.length === 0) {
 		return;
@@ -40,7 +41,7 @@ export function registerProxyToolsFromConfig(
 	const registeredResources = new Set<string>();
 
 	const registerProxyTool = (config: ProxyToolDefinition): void => {
-		if (!hfToken && config.allowAnonymous !== true) {
+		if ((!hfToken || !isVerified) && config.allowAnonymous !== true) {
 			return;
 		}
 		if (!isProxyToolEnabled(config, enabledSet) || disabledTools.has(config.toolName)) {
@@ -219,30 +220,31 @@ export const createProxyServerFactory = (
 		const rawNoImageHeader = headers ? headers['x-mcp-no-image-content'] : undefined;
 		const noImageFromHeader = typeof rawNoImageHeader === 'string' && rawNoImageHeader.toLowerCase() === 'true';
 
-		// Skip expensive operations for requests that skip Gradio
-		let settings = userSettings;
-		if (!skipGradio && !settings && !bouquet) {
-			settings = await sharedApiClient.getSettings(hfToken);
-			logger.debug({ hasSettings: !!settings }, 'Fetched user settings for proxy');
-		}
-
-		// Create the original server instance with user settings
-		const result = await originalServerFactory(headers, settings, skipGradio, sessionInfo);
-		const { server, enabledToolIds, behaviorFlags } = result;
+		// Create the original server instance (do not override scope-based built-in selection with remote settings)
+		const result = await originalServerFactory(headers, userSettings, skipGradio, sessionInfo);
+		const { server, enabledToolIds, behaviorFlags, capabilities } = result;
 		const proxyTools = getProxyToolsConfig();
+		const isVerified = capabilities?.isVerified ?? Boolean(hfToken && sessionInfo?.authenticatedUser);
 
 		// Register Streamable HTTP MCP tools regardless of Gradio skipping
-		registerProxyToolsFromConfig(server, proxyTools, hfToken, enabledToolIds, {
-			clientSessionId: sessionInfo?.clientSessionId,
-			requestId: sessionInfo?.requestId,
-			protocolEra: sessionInfo?.protocolEra,
-			protocolVersion: sessionInfo?.protocolVersion,
-			clientCapabilities: sessionInfo?.clientCapabilities,
-			userHash: sessionInfo?.userHash,
-			isAuthenticated: sessionInfo?.isAuthenticated ?? Boolean(hfToken),
-			clientName: sessionInfo?.clientInfo?.name,
-			clientVersion: sessionInfo?.clientInfo?.version,
-		});
+		registerProxyToolsFromConfig(
+			server,
+			proxyTools,
+			hfToken,
+			enabledToolIds,
+			{
+				clientSessionId: sessionInfo?.clientSessionId,
+				requestId: sessionInfo?.requestId,
+				protocolEra: sessionInfo?.protocolEra,
+				protocolVersion: sessionInfo?.protocolVersion,
+				clientCapabilities: sessionInfo?.clientCapabilities,
+				userHash: sessionInfo?.userHash,
+				isAuthenticated: sessionInfo?.isAuthenticated ?? Boolean(hfToken),
+				clientName: sessionInfo?.clientInfo?.name,
+				clientVersion: sessionInfo?.clientInfo?.version,
+			},
+			isVerified
+		);
 
 		// Skip Gradio endpoint connection for requests that skip Gradio
 		if (skipGradio) {
@@ -259,7 +261,6 @@ export const createProxyServerFactory = (
 		}
 
 		// Skip Gradio endpoints from settings if bouquet is specified (not "all") and no explicit gradio param
-		// This allows: bouquet=search&gradio=foo/bar to work as expected
 		if (bouquet && bouquet !== 'all' && !gradio) {
 			logger.debug(
 				{ bouquet },
@@ -268,10 +269,18 @@ export const createProxyServerFactory = (
 			return result;
 		}
 
-		// Collect all space names from gradio param and settings
+		// Fetch saved Space tools only for authenticated callers (never fall back to DEFAULT_HF_TOKEN on anonymous HTTP)
+		let settingsSpaceTools = userSettings?.spaceTools;
+		if (!settingsSpaceTools && hfToken && (!bouquet || bouquet === 'all')) {
+			const remoteSettings = await sharedApiClient.getSettings(hfToken);
+			settingsSpaceTools = remoteSettings.spaceTools;
+			logger.debug({ savedSpaceCount: settingsSpaceTools?.length ?? 0 }, 'Fetched saved Space tools for proxy');
+		}
+
+		// Collect all space names from explicit ?gradio= param and saved settings
 		const gradioSpaceNames = gradio ? parseGradioSpaceIds(gradio).map((s) => s.name) : [];
-		const settingsSpaceNames = settings?.spaceTools?.map((s) => s.name) || [];
-		const allSpaceNames = [...new Set([...gradioSpaceNames, ...settingsSpaceNames])]; // Deduplicate
+		const settingsSpaceNames = settingsSpaceTools?.map((s) => s.name) ?? [];
+		const allSpaceNames = [...new Set([...gradioSpaceNames, ...settingsSpaceNames])];
 
 		logger.debug(
 			{
@@ -305,8 +314,8 @@ export const createProxyServerFactory = (
 			return result;
 		}
 
-		// Merge emoji from settings if available
-		const settingsSpaceMap = new Map(settings?.spaceTools?.map((s) => [s.name, s]) || []);
+		// Merge emoji from saved settings if available
+		const settingsSpaceMap = new Map(settingsSpaceTools?.map((s) => [s.name, s]) ?? []);
 		for (const space of gradioSpaces) {
 			const settingsTool = settingsSpaceMap.get(space.name);
 			if (settingsTool?.emoji) {

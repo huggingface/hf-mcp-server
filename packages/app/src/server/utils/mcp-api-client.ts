@@ -1,6 +1,6 @@
 import { logger } from './logger.js';
 import type { AppSettings } from '../../shared/settings.js';
-import { BOUQUET_FALLBACK, DEFAULT_SETTINGS } from '../../shared/settings.js';
+import { BOUQUET_FALLBACK, DEFAULT_SETTINGS, EXPERIMENTAL_TOOL_IDS } from '../../shared/settings.js';
 import type { TransportInfo } from '../../shared/transport-info.js';
 import {
 	fetchWithProfile,
@@ -16,6 +16,36 @@ export interface ApiClientConfig {
 	hfToken?: string;
 }
 
+interface RawExternalMcpSettings {
+	experimental?: unknown;
+	builtInTools?: unknown;
+	spaceTools?: AppSettings['spaceTools'];
+}
+
+function extractRecognizedExperimentalIds(
+	payload: RawExternalMcpSettings,
+	allowedExperimentalIds: readonly string[] = EXPERIMENTAL_TOOL_IDS
+): string[] {
+	if (allowedExperimentalIds.length === 0) {
+		return [];
+	}
+	const allowed = new Set(allowedExperimentalIds);
+	const rawCandidates: unknown[] = Array.isArray(payload.experimental)
+		? payload.experimental
+		: Array.isArray(payload.builtInTools)
+			? payload.builtInTools
+			: [];
+	const result: string[] = [];
+	const seen = new Set<string>();
+	for (const entry of rawCandidates) {
+		if (typeof entry === 'string' && allowed.has(entry) && !seen.has(entry)) {
+			seen.add(entry);
+			result.push(entry);
+		}
+	}
+	return result;
+}
+
 export class McpApiClient {
 	private config: ApiClientConfig;
 	private transportInfo: TransportInfo | null = null;
@@ -29,14 +59,18 @@ export class McpApiClient {
 		return this.transportInfo;
 	}
 
-	async getSettings(overrideToken?: string): Promise<AppSettings> {
+	async getSettings(
+		overrideToken?: string,
+		allowedExperimentalIds: readonly string[] = EXPERIMENTAL_TOOL_IDS
+	): Promise<AppSettings> {
 		const apiTimeout = process.env.HF_API_TIMEOUT ? parseInt(process.env.HF_API_TIMEOUT, 10) : 12500;
 
 		switch (this.config.type) {
 			case 'static':
 				return {
 					builtInTools: [...DEFAULT_SETTINGS.builtInTools],
-					spaceTools: DEFAULT_SETTINGS.spaceTools.map((spaceTool) => ({ ...spaceTool })),
+					experimental: [],
+					spaceTools: (DEFAULT_SETTINGS.spaceTools ?? []).map((spaceTool) => ({ ...spaceTool })),
 				};
 
 			case 'external':
@@ -98,7 +132,13 @@ export class McpApiClient {
 
 					// Record metrics for successful responses
 					apiMetrics.recordCall(hasToken, response.status);
-					return (await response.json()) as AppSettings;
+					const raw = (await response.json()) as RawExternalMcpSettings;
+					const experimental = extractRecognizedExperimentalIds(raw ?? {}, allowedExperimentalIds);
+					return {
+						builtInTools: [...DEFAULT_SETTINGS.builtInTools, ...experimental],
+						experimental,
+						spaceTools: Array.isArray(raw?.spaceTools) ? raw.spaceTools : [],
+					};
 				} catch (error) {
 					logger.warn({ error }, 'Error fetching settings from external API - defaulting to fallback bouquet');
 					return BOUQUET_FALLBACK;

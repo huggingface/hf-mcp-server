@@ -13,6 +13,7 @@ import { EVENTS_LIST_METHOD, EVENTS_POLL_METHOD, JOB_STATUS_CHANGED } from '../e
 import { isGradioTool } from '../utils/gradio-utils.js';
 import { fetchHfWhoami, isHfWhoamiUnauthorizedError, type HfWhoamiResponse } from '../utils/hf-whoami-client.js';
 import { isConfiguredProxyToolName } from '../utils/direct-tool-settings.js';
+import type { AuthCapabilities } from '@llmindset/hf-mcp';
 import type { SessionListResult } from '../sessions/session-registry.js';
 
 /**
@@ -22,6 +23,7 @@ export interface ServerFactoryResult {
 	server: McpServer;
 	enabledToolIds?: string[];
 	behaviorFlags?: ToolBehaviorFlags;
+	capabilities?: AuthCapabilities;
 }
 
 export interface ServerRequestContext {

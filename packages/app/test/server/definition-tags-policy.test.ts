@@ -6,6 +6,7 @@ import {
 	setDefinitionTagsTestSalt,
 	type PolicyEnvironment,
 } from '../../src/server/definition-tags/policy.js';
+import { definitionTagsMemoKey } from '../../src/server/definition-tags/memo.js';
 
 const token = { authorization: 'Bearer hf_test' };
 const env: PolicyEnvironment = {};
@@ -77,5 +78,23 @@ describe('definition tags salt', () => {
 			expect(() => setDefinitionTagsTestSalt(invalid)).toThrow(RangeError);
 		}
 		expect(getDefinitionTagsTestSalt()).toBe('ok');
+	});
+
+	it('produces distinct memo keys for the same user when capability fingerprints differ', () => {
+		const readKey = definitionTagsMemoKey({
+			headers: { authorization: 'Bearer hf_token_a', 'x-mcp-bouquet': 'write' },
+			salt: 'v1',
+			userName: 'alice',
+			capabilityFingerprint: '10000',
+		});
+		const writeKey = definitionTagsMemoKey({
+			headers: { authorization: 'Bearer hf_token_b', 'x-mcp-bouquet': 'write' },
+			salt: 'v1',
+			userName: 'alice',
+			capabilityFingerprint: '11100',
+		});
+		expect(readKey).toBeDefined();
+		expect(writeKey).toBeDefined();
+		expect(readKey).not.toBe(writeKey);
 	});
 });

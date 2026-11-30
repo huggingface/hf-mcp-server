@@ -171,13 +171,22 @@ describe('runtime proxy credential forwarding', () => {
 		const originalFactory = vi.fn<ServerFactory>(async () => ({
 			server: createServer(),
 			enabledToolIds: ['remote'],
+			capabilities: {
+				isAuthenticated: true,
+				isVerified: true,
+				canCreateRepos: false,
+				canWriteFiles: false,
+				canReadJobs: false,
+				canManageJobsAndSandboxes: false,
+			},
 		}));
 		const headers = { authorization: `Bearer ${HF_TOKEN}`, 'x-mcp-gradio': 'none' };
 		const context = { isAuthenticated: true, userHash: 'dummy-user', requestId: 'dummy-request' };
 		const { server } = await createProxyServerFactory(api, originalFactory)(headers, undefined, false, context);
 
-		expect(getSettings).toHaveBeenCalledWith(HF_TOKEN);
-		expect(originalFactory).toHaveBeenCalledWith(headers, DEFAULT_SETTINGS, false, context);
+		// gradio=none skips saved Space tools lookup.
+		expect(getSettings).not.toHaveBeenCalled();
+		expect(originalFactory).toHaveBeenCalledWith(headers, undefined, false, context);
 		await withClient(server, invokeProxy);
 		expectDownstreamToken(undefined);
 		expect(logToolQuery).toHaveBeenCalledWith(
@@ -187,6 +196,37 @@ describe('runtime proxy credential forwarding', () => {
 			expect.objectContaining({ ...context, success: true })
 		);
 		expect(headers.authorization).toBe(`Bearer ${HF_TOKEN}`);
+	});
+
+	it('blocks unverified bearer tokens (isVerified=false) from private forwardHfToken=false proxies', async () => {
+		const config = proxyConfig({ allowAnonymous: false, forwardHfToken: false });
+		vi.mocked(getProxyToolsConfig).mockReturnValue([config]);
+		const api = new McpApiClient({ type: 'static' });
+		const originalFactory = vi.fn<ServerFactory>(async () => {
+			const s = createServer();
+			s.registerTool('local', { inputSchema: {} }, async () => ({ content: [] }));
+			return {
+				server: s,
+				enabledToolIds: ['remote'],
+				capabilities: {
+					isAuthenticated: true,
+					isVerified: false,
+					canCreateRepos: false,
+					canWriteFiles: false,
+					canReadJobs: true,
+					canManageJobsAndSandboxes: false,
+				},
+			};
+		});
+		const headers = { authorization: `Bearer ${HF_TOKEN}`, 'x-mcp-gradio': 'none' };
+		const { server } = await createProxyServerFactory(api, originalFactory)(headers, undefined, false, {
+			isAuthenticated: true,
+		});
+		await withClient(server, async (client) => {
+			expect((await client.listTools()).tools.map((t) => t.name)).toEqual(['local']);
+			await expect(client.callTool({ name: 'remote_action', arguments: {} })).rejects.toThrow();
+		});
+		expect(callStreamableHttpTool).not.toHaveBeenCalled();
 	});
 
 	it('does not mutate shared configuration or leak credentials between request registrations', async () => {

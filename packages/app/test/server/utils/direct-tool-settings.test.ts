@@ -1,11 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import {
-	ALL_BUILTIN_TOOL_IDS,
-	DYNAMIC_SPACE_TOOL_ID,
-	HF_FILES_FLAG,
-	HF_FS_WRITE_TOOL_ID,
-	TOOL_ID_GROUPS,
-} from '@llmindset/hf-mcp';
+import { ALL_BUILTIN_TOOL_IDS, DYNAMIC_SPACE_TOOL_ID, HF_FS_WRITE_TOOL_ID, TOOL_ID_GROUPS } from '@llmindset/hf-mcp';
 import {
 	getDirectToolCallSettings,
 	isConfiguredProxyToolName,
@@ -46,13 +40,13 @@ describe('getDirectToolCallSettings', () => {
 		}
 	);
 
-	it('selects fixed and feature-flagged tools using their registration contracts', () => {
+	it('selects fixed and write tools using their registration contracts', () => {
 		expect(getDirectToolCallSettings(call('hf_whoami'), {}, proxyTools)).toEqual({
 			builtInTools: [],
 			spaceTools: [],
 		});
 		expect(getDirectToolCallSettings(call(HF_FS_WRITE_TOOL_ID), {}, proxyTools)).toEqual({
-			builtInTools: [HF_FILES_FLAG],
+			builtInTools: [HF_FS_WRITE_TOOL_ID],
 			spaceTools: [],
 		});
 	});
@@ -69,15 +63,38 @@ describe('getDirectToolCallSettings', () => {
 		});
 	});
 
-	it('retains settings resolution for generated Gradio aliases', () => {
+	it('retains Gradio resolution for generated aliases so saved and explicit ?gradio= Spaces resolve', () => {
 		expect(getDirectToolCallSettings(call('gr1_predict'), {}, proxyTools)).toBeUndefined();
-		expect(getDirectToolCallSettings(call('grp2_private'), {}, proxyTools)).toBeUndefined();
+		expect(
+			getDirectToolCallSettings(call('gr1_predict'), { 'x-mcp-gradio': 'owner/space' }, proxyTools)
+		).toBeUndefined();
+		expect(
+			getDirectToolCallSettings(call('grp2_private'), { 'x-mcp-gradio': 'owner/private-space' }, proxyTools)
+		).toBeUndefined();
 	});
 
-	it('retains image preferences for dynamic Space invocation unless the request explicitly strips images', () => {
+	it('preserves mix=no_gradio_images behavior flag on direct dynamic_space invokes and rejects deprecated hub_repo_search', () => {
 		expect(
-			getDirectToolCallSettings(call(DYNAMIC_SPACE_TOOL_ID, { operation: 'invoke' }), {}, proxyTools)
-		).toBeUndefined();
+			getDirectToolCallSettings(
+				call(DYNAMIC_SPACE_TOOL_ID, { operation: 'invoke' }),
+				{ 'x-mcp-mix': 'jobs,no_gradio_images' },
+				proxyTools
+			)
+		).toEqual({
+			builtInTools: [DYNAMIC_SPACE_TOOL_ID, 'NO_GRADIO_IMAGE_CONTENT'],
+			spaceTools: [],
+		});
+		expect(getDirectToolCallSettings(call('hub_repo_search'), {}, proxyTools)).toEqual({
+			builtInTools: [],
+			spaceTools: [],
+		});
+	});
+
+	it('selects dynamic_space directly for invoke regardless of image header', () => {
+		expect(getDirectToolCallSettings(call(DYNAMIC_SPACE_TOOL_ID, { operation: 'invoke' }), {}, proxyTools)).toEqual({
+			builtInTools: [DYNAMIC_SPACE_TOOL_ID],
+			spaceTools: [],
+		});
 		expect(
 			getDirectToolCallSettings(
 				call(DYNAMIC_SPACE_TOOL_ID, { operation: 'invoke' }),

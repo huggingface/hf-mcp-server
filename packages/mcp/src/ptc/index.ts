@@ -3,7 +3,8 @@
  * One typed function per operation; records carry kind/id/uri/url and every
  * resource argument accepts those hf:// uris. See ./README.md.
  */
-import type { PtcAccess, PtcTool } from './core/tool.js';
+import type { PtcAccessTier, PtcTool } from './core/tool.js';
+import type { AuthCapabilities } from '../whoami/capabilities.js';
 import { LISTING_TOOLS } from './tools/listing.js';
 import { DISCOVERY_TOOLS } from './tools/discovery.js';
 import { REPO_TOOLS } from './tools/repo.js';
@@ -63,9 +64,32 @@ export function getPtcTool(name: string): PtcTool | undefined {
 	return BY_NAME.get(name);
 }
 
-const ACCESS_RANK: Record<PtcAccess, number> = { anonymous: 0, authenticated: 1, write: 2 };
+/** Whether a PTC tool is allowed for the resolved authorization capabilities. */
+export function ptcToolAllowed(tool: PtcTool, capabilities: AuthCapabilities): boolean {
+	switch (tool.access) {
+		case 'anonymous':
+			return true;
+		case 'repo_create':
+			return capabilities.canCreateRepos;
+		case 'repo_write':
+			return capabilities.canWriteFiles;
+		case 'jobs_read':
+			return capabilities.canReadJobs;
+		case 'jobs_write':
+			return capabilities.canManageJobsAndSandboxes;
+	}
+}
 
-/** Tools listed for a caller with the given access (all tools the token can use). */
-export function ptcToolsForAccess(access: PtcAccess): PtcTool[] {
-	return PTC_TOOLS.filter((tool) => ACCESS_RANK[tool.access] <= ACCESS_RANK[access]);
+/** Tools listed for a caller with the given resolved capabilities. */
+export function ptcToolsForCapabilities(capabilities: AuthCapabilities): PtcTool[] {
+	return PTC_TOOLS.filter((tool) => ptcToolAllowed(tool, capabilities));
+}
+
+/** Collapse resolved capabilities into the coarse 3-bucket tier used by metrics. */
+export function ptcAccessTier(capabilities: AuthCapabilities): PtcAccessTier {
+	if (!capabilities.isAuthenticated) return 'anonymous';
+	if (capabilities.canCreateRepos || capabilities.canWriteFiles || capabilities.canManageJobsAndSandboxes) {
+		return 'write';
+	}
+	return 'authenticated';
 }
