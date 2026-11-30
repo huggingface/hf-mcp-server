@@ -26,6 +26,11 @@ function isToolCallRequest(request: unknown): boolean {
 	return (request as ToolCallRequest | null)?.method === 'tools/call';
 }
 
+function hasExplicitGradioHeader(headers?: Record<string, string>): boolean {
+	const gradio = headers?.['x-mcp-gradio']?.trim();
+	return Boolean(gradio && gradio.toLowerCase() !== 'none');
+}
+
 function hasNoGradioImagesPreset(headers?: Record<string, string>): boolean {
 	if (!headers) return false;
 	const bouquet = headers['x-mcp-bouquet']?.trim().toLowerCase();
@@ -98,8 +103,8 @@ export function getDirectToolCallSettings(
 		return settingsFor([name], headers);
 	}
 
-	// Generated Gradio aliases (`gr*` / `grp*`) may come from saved settings or explicit ?gradio=.
-	if (isGradioTool(name)) {
+	// Generated Gradio aliases can only be resolved when explicit ?gradio= spaces are present.
+	if (isGradioTool(name) && hasExplicitGradioHeader(headers)) {
 		return undefined;
 	}
 

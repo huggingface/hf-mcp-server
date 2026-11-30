@@ -63,14 +63,21 @@ describe('getDirectToolCallSettings', () => {
 		});
 	});
 
-	it('retains Gradio resolution for generated aliases so saved and explicit ?gradio= Spaces resolve', () => {
-		expect(getDirectToolCallSettings(call('gr1_predict'), {}, proxyTools)).toBeUndefined();
+	it('retains Gradio resolution for generated aliases only when explicit ?gradio= spaces are present', () => {
+		expect(getDirectToolCallSettings(call('gr1_predict'), {}, proxyTools)).toEqual({
+			builtInTools: [],
+			spaceTools: [],
+		});
 		expect(
 			getDirectToolCallSettings(call('gr1_predict'), { 'x-mcp-gradio': 'owner/space' }, proxyTools)
 		).toBeUndefined();
 		expect(
 			getDirectToolCallSettings(call('grp2_private'), { 'x-mcp-gradio': 'owner/private-space' }, proxyTools)
 		).toBeUndefined();
+		expect(getDirectToolCallSettings(call('gr1_predict'), { 'x-mcp-gradio': 'none' }, proxyTools)).toEqual({
+			builtInTools: [],
+			spaceTools: [],
+		});
 	});
 
 	it('preserves mix=no_gradio_images behavior flag on direct dynamic_space invokes and rejects deprecated hub_repo_search', () => {

@@ -18,7 +18,6 @@ export interface ApiClientConfig {
 
 interface RawExternalMcpSettings {
 	experimental?: unknown;
-	spaceTools?: AppSettings['spaceTools'];
 }
 
 function extractRecognizedExperimentalIds(payload: RawExternalMcpSettings): string[] {
@@ -118,7 +117,7 @@ export class McpApiClient {
 					return {
 						builtInTools: [...DEFAULT_SETTINGS.builtInTools, ...experimental],
 						experimental,
-						spaceTools: Array.isArray(raw.spaceTools) ? raw.spaceTools : [],
+						spaceTools: [],
 					};
 				} catch (error) {
 					logger.warn({ error }, 'Error fetching settings from external API - defaulting to fallback bouquet');
