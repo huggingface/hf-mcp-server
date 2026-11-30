@@ -78,7 +78,7 @@ describe('HTTP definition tags context', () => {
 	it.each(ERAS)('eligible (named bouquet): tags, discovery, and memo-checked calls (%s)', async (version) => {
 		resetDefinitionTagsMemo();
 		const { factory, callback } = createFixtureFactory();
-		const SHORTCUT = [{ builtInTools: [], spaceTools: [] }, true];
+		const SHORTCUT = [{ builtInTools: [] }, true];
 		const FULL = [undefined, false];
 		const lastPath = () => factory.mock.calls.at(-1)?.slice(1, 3);
 		await withClient(factory, 'bouquet=search&mix=sandbox', version, async (client) => {
@@ -185,7 +185,7 @@ describe('HTTP definition tags context', () => {
 			}
 			// A stale hint is ignored and the direct-call shortcut still applies.
 			await client.callTool({ name: 'hf_whoami', arguments: {}, _meta: { [KNOWN_TAGS]: STALE } });
-			expect(factory.mock.calls.at(-1)?.[1]).toEqual({ builtInTools: [], spaceTools: [] });
+			expect(factory.mock.calls.at(-1)?.[1]).toEqual({ builtInTools: [] });
 			expect(factory.mock.calls.at(-1)?.[2]).toBe(true);
 			expect(callback).toHaveBeenCalledTimes(1);
 		});

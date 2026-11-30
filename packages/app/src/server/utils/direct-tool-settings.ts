@@ -3,7 +3,7 @@ import { ALL_BUILTIN_TOOL_IDS, HF_WHOAMI_TOOL_ID, PTC_TOOL_NAMES } from '@llmind
 import { GRADIO_IMAGE_FILTER_FLAG } from '../../shared/behavior-flags.js';
 import type { AppSettings } from '../../shared/settings.js';
 import { getProxyToolsConfig, type ProxyToolDefinition } from './proxy-tools-config.js';
-import { isGradioTool } from './gradio-utils.js';
+import { explicitGradioSpaces, isGradioTool } from './gradio-utils.js';
 
 const FIXED_DIRECT_TOOL_NAMES = new Set<string>([HF_WHOAMI_TOOL_ID]);
 const LOCAL_DIRECT_TOOL_NAMES = new Set<string>(ALL_BUILTIN_TOOL_IDS);
@@ -26,6 +26,8 @@ function isToolCallRequest(request: unknown): boolean {
 	return (request as ToolCallRequest | null)?.method === 'tools/call';
 }
 
+
+
 function hasNoGradioImagesPreset(headers?: Record<string, string>): boolean {
 	if (!headers) return false;
 	const bouquet = headers['x-mcp-bouquet']?.trim().toLowerCase();
@@ -44,7 +46,6 @@ function settingsFor(ids: string[], headers?: Record<string, string>): AppSettin
 	const builtInTools = hasNoGradioImagesPreset(headers) ? [...ids, GRADIO_IMAGE_FILTER_FLAG] : ids;
 	return {
 		builtInTools,
-		spaceTools: [],
 	};
 }
 
@@ -70,8 +71,8 @@ export function withoutDiscoverySelectionHeaders(headers: Record<string, string>
  *
  * `ToolSelectionStrategy` still intersects these settings with the caller's
  * resolved auth capabilities so under-scoped tokens cannot invoke privileged
- * tools. Generated Gradio aliases (`gr*`/`grp*`) return `undefined` so the
- * proxy layer can resolve saved or explicit `?gradio=` Spaces.
+ * tools. Generated Gradio aliases (`gr*`/`grp*`) return `undefined` only when
+ * explicit `?gradio=` Spaces are present on the request.
  */
 export function getDirectToolCallSettings(
 	request: unknown,
@@ -98,8 +99,8 @@ export function getDirectToolCallSettings(
 		return settingsFor([name], headers);
 	}
 
-	// Generated Gradio aliases (`gr*` / `grp*`) may come from saved settings or explicit ?gradio=.
-	if (isGradioTool(name)) {
+	// Generated Gradio aliases can only be resolved when explicit ?gradio= spaces are present.
+	if (isGradioTool(name) && explicitGradioSpaces(headers).length > 0) {
 		return undefined;
 	}
 

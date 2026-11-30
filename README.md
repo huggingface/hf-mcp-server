@@ -227,9 +227,10 @@ The server respects the following environment variables:
 - If running with `stdio` transport, `HF_TOKEN` is used if `DEFAULT_HF_TOKEN` is not set.
 - `MCP_ALLOWED_HOSTS`: Additional comma-separated Host allowlist for MCP and API routes. Loopback hosts `localhost,127.0.0.1,::1` are always allowed. Use exact hostnames or leading wildcard entries such as `*.example.com`.
 - `HF_API_TIMEOUT`: Timeout for Hugging Face API requests in milliseconds (default: 12500ms / 12.5 seconds)
-- `USER_CONFIG_API`: Optional URL for per-user MCP settings (`{ "experimental": [], "spaceTools": [] }`). Built-in
-  tool visibility is driven by the caller's resolved token scopes/permissions rather than legacy `builtInTools`
-  toggles; `USER_CONFIG_API` provides opt-in experimental feature flags (when any are registered) and saved Spaces.
+- `USER_CONFIG_API`: Optional URL for per-user MCP settings (`{ "experimental": [] }`). Built-in tool visibility is
+  driven by the caller's resolved token scopes/permissions rather than legacy `builtInTools` toggles; `USER_CONFIG_API`
+  provides opt-in experimental feature flags (when any are registered). Explicit Gradio Spaces are passed per-request
+  via `?gradio=owner/space`.
 - `ALLOW_INTERNAL_ADDRESS_HOSTS`: Optional comma-separated host allowlist to permit internal/reserved DNS resolutions for trusted domains during outbound checks (supports exact hosts and `*.` wildcards, for example: `huggingface.co,*.hf.space`).
 - `MCP_STRICT_COMPLIANCE`: set to True for GET 405 rejects in JSON Mode (default serves a welcome page).
 - `MCP_STRICT_TOKEN`: set to `true` to reject token-less Streamable HTTP connections with `401` before any server instance is built. Default (unset or any other value) keeps the current behavior: token-less requests continue with the anonymous tool set. Supplied tokens must pass `whoami` validation: invalid tokens return `401`, and unavailable validation (including network errors and upstream failures) returns `503` without allowing the request to proceed. With strict mode disabled, validation failures other than `401` retain the existing fail-open behavior.

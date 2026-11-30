@@ -41,7 +41,7 @@ async function call(operation: string | undefined, disabled = false) {
 			authorization: 'Bearer test-token',
 			...(disabled ? { 'x-mcp-gradio': 'none' } : {}),
 		},
-		{ builtInTools: ['dynamic_space'], spaceTools: [] }
+		{ builtInTools: ['dynamic_space'] }
 	);
 	const client = new Client({ name: 'dynamic-space-test', version: '1.0.0' });
 	const [clientTransport, serverTransport] = InMemoryTransport.createLinkedPair();

@@ -201,9 +201,9 @@ describe('runtime proxy credential forwarding', () => {
 		}));
 		const headers = { authorization: `Bearer ${HF_TOKEN}`, 'x-mcp-gradio': 'none' };
 		const context = { isAuthenticated: true, userHash: 'dummy-user', requestId: 'dummy-request' };
-		const { server } = await createProxyServerFactory(api, originalFactory)(headers, undefined, false, context);
+		const { server } = await createProxyServerFactory(originalFactory)(headers, undefined, false, context);
 
-		// gradio=none skips saved Space tools lookup.
+		// Spaces Tools management removed; proxy factory never fetches settings.
 		expect(getSettings).not.toHaveBeenCalled();
 		expect(originalFactory).toHaveBeenCalledWith(headers, undefined, false, context);
 		await withClient(server, invokeProxy);
@@ -238,7 +238,7 @@ describe('runtime proxy credential forwarding', () => {
 			};
 		});
 		const headers = { authorization: `Bearer ${HF_TOKEN}`, 'x-mcp-gradio': 'none' };
-		const { server } = await createProxyServerFactory(api, originalFactory)(headers, undefined, false, {
+		const { server } = await createProxyServerFactory(originalFactory)(headers, undefined, false, {
 			isAuthenticated: true,
 		});
 		await withClient(server, async (client) => {

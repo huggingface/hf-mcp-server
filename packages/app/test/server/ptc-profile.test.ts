@@ -90,7 +90,7 @@ async function withProfile(
 ): Promise<void> {
 	const api = new McpApiClient({ type: 'external', externalUrl: 'https://settings.example/private' });
 	vi.spyOn(api, 'getSettings').mockRejectedValue(new Error('Settings must not be fetched'));
-	const factory = createProxyServerFactory(api, createServerFactory(api));
+	const factory = createProxyServerFactory(createServerFactory(api));
 	const direct = options.directName
 		? getDirectToolCallSettings({ method: 'tools/call', params: { name: options.directName } }, headers)
 		: undefined;
@@ -116,7 +116,7 @@ describe('PTC bouquet registration', () => {
 		const api = new McpApiClient({ type: 'external', externalUrl: 'https://settings.example/private' });
 		const getSettings = vi.spyOn(api, 'getSettings').mockRejectedValue(new Error('Must not fetch'));
 		const strategy = new ToolSelectionStrategy(api);
-		for (const userSettings of [undefined, { builtInTools: ['hub_repo_search'], spaceTools: [] }]) {
+		for (const userSettings of [undefined, { builtInTools: ['hub_repo_search'] }]) {
 			const result = await strategy.selectTools({
 				headers: { 'x-mcp-bouquet': bouquet, 'x-mcp-mix': ' , ' },
 				hfToken: 'hf_request_token',
@@ -143,7 +143,7 @@ describe('PTC bouquet registration', () => {
 		const getProxy = vi.spyOn(proxyConfig, 'getProxyToolsConfig');
 		const headers = { ...(bouquet ? { 'x-mcp-bouquet': bouquet } : {}), 'x-mcp-mix': mix };
 		await expect(new ToolSelectionStrategy(api).selectTools({ headers })).rejects.toThrow('cannot be mixed');
-		await expect(createProxyServerFactory(api, createServerFactory(api))(headers)).rejects.toThrow('cannot be mixed');
+		await expect(createProxyServerFactory(createServerFactory(api))(headers)).rejects.toThrow('cannot be mixed');
 		expect(getSettings).not.toHaveBeenCalled();
 		expect(getProxy).not.toHaveBeenCalled();
 	});
@@ -224,7 +224,7 @@ describe('PTC bouquet registration', () => {
 		const headers = { 'x-mcp-bouquet': 'ptc', authorization: 'Bearer hf_request_token' };
 		for (const name of [...PTC_TOOL_NAMES, ...LEGACY]) {
 			const direct = getDirectToolCallSettings({ method: 'tools/call', params: { name } }, headers);
-			expect(direct).toEqual({ builtInTools: [...PTC_TOOL_NAMES], spaceTools: [] });
+			expect(direct).toEqual({ builtInTools: [...PTC_TOOL_NAMES] });
 		}
 		expect(withoutDiscoverySelectionHeaders(headers)).toEqual(headers);
 		await withProfile(

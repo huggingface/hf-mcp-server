@@ -35,7 +35,6 @@ describe('getDirectToolCallSettings', () => {
 		(name) => {
 			expect(getDirectToolCallSettings(call(name), {}, proxyTools)).toEqual({
 				builtInTools: [name],
-				spaceTools: [],
 			});
 		}
 	);
@@ -43,11 +42,9 @@ describe('getDirectToolCallSettings', () => {
 	it('selects fixed and write tools using their registration contracts', () => {
 		expect(getDirectToolCallSettings(call('hf_whoami'), {}, proxyTools)).toEqual({
 			builtInTools: [],
-			spaceTools: [],
 		});
 		expect(getDirectToolCallSettings(call(HF_FS_WRITE_TOOL_ID), {}, proxyTools)).toEqual({
 			builtInTools: [HF_FS_WRITE_TOOL_ID],
-			spaceTools: [],
 		});
 	});
 
@@ -55,22 +52,25 @@ describe('getDirectToolCallSettings', () => {
 		expect(isConfiguredProxyToolName('gr1_import', proxyTools)).toBe(true);
 		expect(getDirectToolCallSettings(call('proxy_upload'), {}, proxyTools)).toEqual({
 			builtInTools: ['proxy_upload'],
-			spaceTools: [],
 		});
 		expect(getDirectToolCallSettings(call('gr1_import'), {}, proxyTools)).toEqual({
 			builtInTools: ['gr1_import'],
-			spaceTools: [],
 		});
 	});
 
-	it('retains Gradio resolution for generated aliases so saved and explicit ?gradio= Spaces resolve', () => {
-		expect(getDirectToolCallSettings(call('gr1_predict'), {}, proxyTools)).toBeUndefined();
+	it('retains Gradio resolution for generated aliases only when explicit ?gradio= spaces are present', () => {
+		expect(getDirectToolCallSettings(call('gr1_predict'), {}, proxyTools)).toEqual({
+			builtInTools: [],
+		});
 		expect(
 			getDirectToolCallSettings(call('gr1_predict'), { 'x-mcp-gradio': 'owner/space' }, proxyTools)
 		).toBeUndefined();
 		expect(
 			getDirectToolCallSettings(call('grp2_private'), { 'x-mcp-gradio': 'owner/private-space' }, proxyTools)
 		).toBeUndefined();
+		expect(getDirectToolCallSettings(call('gr1_predict'), { 'x-mcp-gradio': 'none' }, proxyTools)).toEqual({
+			builtInTools: [],
+		});
 	});
 
 	it('preserves mix=no_gradio_images behavior flag on direct dynamic_space invokes and rejects deprecated hub_repo_search', () => {
@@ -82,18 +82,15 @@ describe('getDirectToolCallSettings', () => {
 			)
 		).toEqual({
 			builtInTools: [DYNAMIC_SPACE_TOOL_ID, 'NO_GRADIO_IMAGE_CONTENT'],
-			spaceTools: [],
 		});
 		expect(getDirectToolCallSettings(call('hub_repo_search'), {}, proxyTools)).toEqual({
 			builtInTools: [],
-			spaceTools: [],
 		});
 	});
 
 	it('selects dynamic_space directly for invoke regardless of image header', () => {
 		expect(getDirectToolCallSettings(call(DYNAMIC_SPACE_TOOL_ID, { operation: 'invoke' }), {}, proxyTools)).toEqual({
 			builtInTools: [DYNAMIC_SPACE_TOOL_ID],
-			spaceTools: [],
 		});
 		expect(
 			getDirectToolCallSettings(
@@ -103,22 +100,18 @@ describe('getDirectToolCallSettings', () => {
 			)
 		).toEqual({
 			builtInTools: [DYNAMIC_SPACE_TOOL_ID],
-			spaceTools: [],
 		});
 	});
 
 	it('avoids discovery settings for definitely unknown calls', () => {
 		expect(getDirectToolCallSettings(call('missing_tool'), {}, proxyTools)).toEqual({
 			builtInTools: [],
-			spaceTools: [],
 		});
 		expect(getDirectToolCallSettings({ method: 'tools/call', params: {} }, {}, proxyTools)).toEqual({
 			builtInTools: [],
-			spaceTools: [],
 		});
 		expect(getDirectToolCallSettings({ method: 'tools/call', params: { name: 42 } }, {}, proxyTools)).toEqual({
 			builtInTools: [],
-			spaceTools: [],
 		});
 	});
 

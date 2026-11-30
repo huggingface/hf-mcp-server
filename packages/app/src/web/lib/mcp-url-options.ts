@@ -7,7 +7,7 @@ export const MCP_URL_OPTIONS = [
 		title: 'Choose a tool preset',
 		query: 'bouquet=files',
 		description: 'Narrow the default scope-based tools to a focused preset.',
-		note: 'Presets other than “all” also leave out saved Gradio Spaces unless you supply gradio.',
+		note: 'Tools still require matching authentication scopes.',
 	},
 	{
 		title: 'Combine tool presets',

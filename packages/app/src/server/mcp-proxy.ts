@@ -1,7 +1,6 @@
 import { isPtcProfile, validatePtcMix } from './ptc/profile.js';
 import type { ServerFactory, ServerFactoryResult, ServerRequestContext } from './transport/base-transport.js';
 import { performance } from 'node:perf_hooks';
-import type { McpApiClient } from './utils/mcp-api-client.js';
 import type { AppSettings } from '../shared/settings.js';
 import { logger } from './utils/logger.js';
 import { convertJsonSchemaToZod, registerRemoteTools } from './gradio-endpoint-connector.js';
@@ -198,10 +197,7 @@ function buildProxyToolSchemaShape(inputSchema?: ProxyToolInputSchema): Record<s
 /**
  * Creates a proxy ServerFactory that adds remote tools to the original server.
  */
-export const createProxyServerFactory = (
-	sharedApiClient: McpApiClient,
-	originalServerFactory: ServerFactory
-): ServerFactory => {
+export const createProxyServerFactory = (originalServerFactory: ServerFactory): ServerFactory => {
 	return async (
 		headers: Record<string, string> | null,
 		userSettings?: AppSettings,
@@ -216,8 +212,8 @@ export const createProxyServerFactory = (
 		}
 		logger.debug({ skipGradio }, '=== PROXY FACTORY CALLED ===');
 
-		// Extract auth, bouquet, and gradio using shared utility
-		const { hfToken, bouquet, gradio } = extractAuthBouquetAndMix(headers, { allowDefaultHfToken: headers === null });
+		// Extract auth and gradio using shared utility
+		const { hfToken, gradio } = extractAuthBouquetAndMix(headers, { allowDefaultHfToken: headers === null });
 		const rawNoImageHeader = headers ? headers['x-mcp-no-image-content'] : undefined;
 		const noImageFromHeader = typeof rawNoImageHeader === 'string' && rawNoImageHeader.toLowerCase() === 'true';
 
@@ -260,52 +256,30 @@ export const createProxyServerFactory = (
 			return result;
 		}
 
-		// Skip Gradio endpoints from settings if bouquet is specified (not "all") and no explicit gradio param
-		// This allows: bouquet=search&gradio=foo/bar
-		if (bouquet && bouquet !== 'all' && !gradio) {
-			logger.debug(
-				{ bouquet },
-				'Bouquet specified (not "all") and no explicit gradio param, skipping Gradio endpoints from settings'
-			);
-			return result;
-		}
-
-		// Fetch saved Space tools only for authenticated callers (never fall back to DEFAULT_HF_TOKEN on anonymous HTTP)
-		let settingsSpaceTools = userSettings?.spaceTools;
-		if (!settingsSpaceTools && hfToken && (!bouquet || bouquet === 'all')) {
-			const remoteSettings = await sharedApiClient.getSettings(hfToken);
-			settingsSpaceTools = remoteSettings.spaceTools;
-			logger.debug({ savedSpaceCount: settingsSpaceTools?.length ?? 0 }, 'Fetched saved Space tools for proxy');
-		}
-
-		// Collect all space names from explicit ?gradio= param and saved settings
-		const gradioSpaceNames = explicitGradioSpaces(headers);
-		const settingsSpaceNames = settingsSpaceTools?.map((s) => s.name) ?? [];
-		const allSpaceNames = [...new Set([...gradioSpaceNames, ...settingsSpaceNames])];
+		// Collect space names from explicit ?gradio= query parameter only (Space management removed)
+		const gradioSpaceNames = [...new Set(explicitGradioSpaces(headers))];
 
 		logger.debug(
 			{
 				gradioCount: gradioSpaceNames.length,
-				settingsCount: settingsSpaceNames.length,
-				totalUnique: allSpaceNames.length,
 				gradioParam: gradio,
 			},
 			'Collected Gradio space names'
 		);
 
-		if (allSpaceNames.length === 0) {
+		if (gradioSpaceNames.length === 0) {
 			logger.debug('No Gradio spaces configured, using local tools only');
 			return result;
 		}
 
 		// Use optimized discovery API with caching
-		const gradioSpaces = await getGradioSpaces(allSpaceNames, hfToken);
+		const gradioSpaces = await getGradioSpaces(gradioSpaceNames, hfToken);
 
 		logger.debug(
 			{
-				requested: allSpaceNames.length,
+				requested: gradioSpaceNames.length,
 				successful: gradioSpaces.length,
-				failed: allSpaceNames.length - gradioSpaces.length,
+				failed: gradioSpaceNames.length - gradioSpaces.length,
 			},
 			'Gradio space discovery complete'
 		);
@@ -313,15 +287,6 @@ export const createProxyServerFactory = (
 		if (gradioSpaces.length === 0) {
 			logger.debug('No valid Gradio spaces discovered, using local tools only');
 			return result;
-		}
-
-		// Merge emoji from saved settings if available
-		const settingsSpaceMap = new Map(settingsSpaceTools?.map((s) => [s.name, s]) ?? []);
-		for (const space of gradioSpaces) {
-			const settingsTool = settingsSpaceMap.get(space.name);
-			if (settingsTool?.emoji) {
-				space.emoji = settingsTool.emoji;
-			}
 		}
 
 		// Convert to connection format and register tools
