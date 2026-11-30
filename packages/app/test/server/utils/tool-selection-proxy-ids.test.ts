@@ -95,7 +95,7 @@ describe('ToolSelectionStrategy proxy source IDs and anonymous discovery', () =>
 		expect(result.enabledToolIds.filter((id) => !PUBLIC_TOOL_NAMES.includes(id))).toEqual(
 			headers['x-mcp-bouquet'] === 'proxy' ? [HF_FS_TOOL_ID] : ANONYMOUS_IDS
 		);
-		expect(result.behaviorFlags).toEqual({ stripGradioImages: false, enableHfFsWrite: false });
+		expect(result.behaviorFlags).toEqual({ stripGradioImages: false });
 	});
 
 	it('uses server policies for group and individual IDs from supplied settings', async () => {

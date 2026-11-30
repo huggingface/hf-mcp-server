@@ -1,16 +1,12 @@
 import { isPtcProfile } from '../ptc/profile.js';
-import { PTC_TOOL_NAMES, ALL_BUILTIN_TOOL_IDS, HF_FS_WRITE_TOOL_ID, TOOL_ID_GROUPS } from '@llmindset/hf-mcp';
+import { ALL_BUILTIN_TOOL_IDS, HF_WHOAMI_TOOL_ID, PTC_TOOL_NAMES } from '@llmindset/hf-mcp';
 import { GRADIO_IMAGE_FILTER_FLAG } from '../../shared/behavior-flags.js';
 import type { AppSettings } from '../../shared/settings.js';
 import { getProxyToolsConfig, type ProxyToolDefinition } from './proxy-tools-config.js';
 import { isGradioTool } from './gradio-utils.js';
 
-const FIXED_DIRECT_TOOL_NAMES = new Set(['hf_whoami']);
-const LOCAL_DIRECT_TOOL_NAMES = new Set<string>([
-	...ALL_BUILTIN_TOOL_IDS,
-	...TOOL_ID_GROUPS.sandbox,
-	HF_FS_WRITE_TOOL_ID,
-]);
+const FIXED_DIRECT_TOOL_NAMES = new Set<string>([HF_WHOAMI_TOOL_ID]);
+const LOCAL_DIRECT_TOOL_NAMES = new Set<string>(ALL_BUILTIN_TOOL_IDS);
 
 interface ToolCallRequest {
 	method?: unknown;

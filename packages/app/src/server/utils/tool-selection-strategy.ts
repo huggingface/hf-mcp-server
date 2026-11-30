@@ -4,21 +4,19 @@ import type { AppSettings } from '../../shared/settings.js';
 import { EXPERIMENTAL_TOOL_IDS } from '../../shared/settings.js';
 import {
 	ALL_BUILTIN_TOOL_IDS,
-	CREATE_REPO_TOOL_ID,
-	DYNAMIC_SPACE_TOOL_ID,
+	BUILTIN_TOOL_REQUIREMENTS,
 	HF_FILES_FLAG,
 	HF_FS_TOOL_ID,
 	HF_FS_WRITE_TOOL_ID,
-	HF_JOBS_TOOL_ID,
 	HF_SANDBOX_EXEC_TOOL_ID,
 	HF_SANDBOX_FS_TOOL_ID,
 	HF_SANDBOX_TOOL_ID,
-	HUB_REPO_DETAILS_TOOL_ID,
+	HF_WHOAMI_TOOL_ID,
 	PTC_TOOL_NAMES,
-	REPO_SEARCH_TOOL_ID,
-	TOOL_ID_GROUPS,
+	hasCapability,
 	resolveAuthCapabilities,
 	type AuthCapabilities,
+	type BuiltinToolId,
 	type HfWhoamiResponse,
 } from '@llmindset/hf-mcp';
 import type { McpApiClient } from './mcp-api-client.js';
@@ -45,35 +43,7 @@ export interface ToolSelectionContext {
 	capabilities?: AuthCapabilities;
 }
 
-const SANDBOX_TOOL_ID_SET = new Set<string>(TOOL_ID_GROUPS.sandbox);
-
-function isBuiltInToolAllowedForCapabilities(toolId: string, capabilities: AuthCapabilities): boolean {
-	switch (toolId) {
-		case HF_FS_TOOL_ID:
-		case HUB_REPO_DETAILS_TOOL_ID:
-			return true;
-		case 'hf_whoami':
-			// Fixed tool registered outside enabledToolIds; never authorize via proxy alias/source ID.
-			return false;
-		case DYNAMIC_SPACE_TOOL_ID:
-			return capabilities.isAuthenticated;
-		case CREATE_REPO_TOOL_ID:
-			return capabilities.canCreateRepos;
-		case HF_FS_WRITE_TOOL_ID:
-			return capabilities.canWriteFiles;
-		case HF_JOBS_TOOL_ID:
-			return capabilities.canManageJobsAndSandboxes;
-		default:
-			if (SANDBOX_TOOL_ID_SET.has(toolId)) {
-				return capabilities.canManageJobsAndSandboxes;
-			}
-			// Experimental flags (if any exist in the future) require authentication.
-			if (EXPERIMENTAL_TOOL_IDS.includes(toolId)) {
-				return capabilities.isAuthenticated;
-			}
-			return false;
-	}
-}
+const RESERVED_TOOL_NAMES = new Set<string>([HF_WHOAMI_TOOL_ID, ...PTC_TOOL_NAMES]);
 
 interface ToolSelectionResult {
 	mode: ToolSelectionMode;
@@ -137,21 +107,20 @@ export class ToolSelectionStrategy {
 		return getProxyToolsConfig().flatMap((tool) => [tool.proxyId, tool.toolName]);
 	}
 
-	private appendProxyTools(enabledToolIds: string[]): string[] {
-		const proxyToolNames = this.getProxyToolNames();
-		if (proxyToolNames.length === 0) {
-			return enabledToolIds;
-		}
-		return [...new Set([...enabledToolIds, ...proxyToolNames])];
+	private validMixes(mixList: readonly string[]): string[] {
+		return mixList.filter((mixName) => {
+			const isValid = Boolean(BOUQUETS[mixName]);
+			if (!isValid) {
+				logger.warn({ mixName }, 'Ignoring invalid mix bouquet name');
+			}
+			return isValid;
+		});
 	}
 
 	private filterSupportedConfigIds(ids: string[]): string[] {
 		const supportedIds = new Set<string>([
 			...ALL_BUILTIN_TOOL_IDS,
-			...TOOL_ID_GROUPS.sandbox,
 			...EXPERIMENTAL_TOOL_IDS,
-			REPO_SEARCH_TOOL_ID,
-			HF_FILES_FLAG,
 			GRADIO_IMAGE_FILTER_FLAG,
 			...this.getProxyConfigIds(),
 		]);
@@ -162,18 +131,13 @@ export class ToolSelectionStrategy {
 		// Map legacy `hf_files` flag to the canonical `hf_fs_write` tool ID.
 		const normalized = ids.map((id) => (id === HF_FILES_FLAG ? HF_FS_WRITE_TOOL_ID : id));
 		const supportedIds = this.filterSupportedConfigIds([...new Set(normalized)]);
-		const toolIds = supportedIds.filter((id) => id !== HF_FILES_FLAG && id !== GRADIO_IMAGE_FILTER_FLAG);
+		const toolIds = supportedIds.filter((id) => id !== GRADIO_IMAGE_FILTER_FLAG);
 		return [...new Set(this.applyToolDependencies(toolIds))];
 	}
 
-	private getBehaviorFlags(
-		configuredIds: readonly string[],
-		enabledToolIds: readonly string[],
-		capabilities: AuthCapabilities
-	): ToolBehaviorFlags {
+	private getBehaviorFlags(configuredIds: readonly string[], capabilities: AuthCapabilities): ToolBehaviorFlags {
 		return {
 			stripGradioImages: capabilities.isAuthenticated && configuredIds.includes(GRADIO_IMAGE_FILTER_FLAG),
-			enableHfFsWrite: enabledToolIds.includes(HF_FS_WRITE_TOOL_ID),
 		};
 	}
 
@@ -183,170 +147,90 @@ export class ToolSelectionStrategy {
 		const anonymousProxyIds = new Set(
 			proxyConfigs.filter((tool) => tool.allowAnonymous === true).flatMap((tool) => [tool.proxyId, tool.toolName])
 		);
-		const builtInToolIds = new Set<string>([
-			...ALL_BUILTIN_TOOL_IDS,
-			...TOOL_ID_GROUPS.sandbox,
-			...EXPERIMENTAL_TOOL_IDS,
-			...PTC_TOOL_NAMES,
-			HF_FS_WRITE_TOOL_ID,
-			'hf_whoami',
-		]);
 
 		return enabledToolIds.filter((toolId) => {
-			if (builtInToolIds.has(toolId)) {
-				return isBuiltInToolAllowedForCapabilities(toolId, capabilities);
+			if (toolId in BUILTIN_TOOL_REQUIREMENTS) {
+				return hasCapability(BUILTIN_TOOL_REQUIREMENTS[toolId as BuiltinToolId], capabilities);
 			}
-			if (allProxyIds.has(toolId)) {
-				return capabilities.isVerified || anonymousProxyIds.has(toolId);
+			// hf_whoami and PTC tool names are reserved and must never be authorized via a proxy alias.
+			if (RESERVED_TOOL_NAMES.has(toolId)) {
+				return false;
 			}
-			return false;
+			// Experimental flags (if any exist in the future) require authentication.
+			if (EXPERIMENTAL_TOOL_IDS.includes(toolId)) {
+				return capabilities.isAuthenticated;
+			}
+			return allProxyIds.has(toolId) && (capabilities.isVerified || anonymousProxyIds.has(toolId));
 		});
 	}
 
 	/**
-	 * Selects tools based on authentication capabilities, optional experimental
-	 * flags, and URL bouquet/mix overrides.
+	 * Selects tools based on request context, resolved auth capabilities, and configuration.
 	 */
 	async selectTools(context: ToolSelectionContext): Promise<ToolSelectionResult> {
 		validatePtcMix(context.headers);
 		const capabilities = context.capabilities ?? resolveAuthCapabilities(context.hfToken, context.userDetails);
 		const { bouquet, mix } = extractAuthBouquetAndMix(context.headers);
+
 		// Isolated profile: bypass legacy auth visibility, dependencies, settings
 		// fetches and proxy/mix expansion. HTTP authentication still runs normally.
 		if (isPtcProfile(context.headers)) {
 			return {
 				mode: ToolSelectionMode.BOUQUET_OVERRIDE,
 				enabledToolIds: [...PTC_TOOL_NAMES],
-				behaviorFlags: { stripGradioImages: false, enableHfFsWrite: false },
+				behaviorFlags: { stripGradioImages: false },
 				capabilities,
 				reason: `Isolated ${bouquet} profile (gradio ignored)`,
 			};
 		}
+
 		const mixList = mix ?? [];
-
 		const proxyToolNames = this.getProxyToolNames();
-		const hasProxyBouquet = bouquet === 'proxy';
-		const includesProxyMix = mixList.includes('proxy');
+		const preset = bouquet ? BOUQUETS[bouquet] : undefined;
+		const baseSettings = preset ? null : await this.getUserSettings(context);
+		const mixes = preset ? [] : this.validMixes(mixList);
 
-		// 1. Bouquet override (highest precedence), still gated by auth capabilities
-		if (bouquet && BOUQUETS[bouquet]) {
-			const configuredIds = BOUQUETS[bouquet].builtInTools;
-			let enabledToolIds = this.resolveToolIds(configuredIds);
-			const wantsProxyTools = hasProxyBouquet || includesProxyMix;
-			if (wantsProxyTools && proxyToolNames.length > 0) {
-				enabledToolIds = this.appendProxyTools(enabledToolIds);
-			} else if (wantsProxyTools && proxyToolNames.length === 0) {
-				logger.warn('Proxy tools requested but no proxy tools are configured');
-			}
-			enabledToolIds = this.applyCapabilityVisibility(enabledToolIds, capabilities);
-			logger.debug({ bouquet, mix: includesProxyMix ? ['proxy'] : [], enabledToolIds }, 'Using bouquet override');
-			return {
-				mode: ToolSelectionMode.BOUQUET_OVERRIDE,
-				enabledToolIds,
-				behaviorFlags: this.getBehaviorFlags(configuredIds, enabledToolIds, capabilities),
-				capabilities,
-				reason: `Bouquet override: ${bouquet}${includesProxyMix ? ' + proxy mix' : ''}`,
-			};
+		const baseIds = preset
+			? preset.builtInTools
+			: (baseSettings?.builtInTools ?? [...ALL_BUILTIN_TOOL_IDS, ...proxyToolNames]);
+		const wantsProxy = bouquet === 'proxy' || (preset ? mixList.includes('proxy') : mixes.includes('proxy'));
+		if (wantsProxy && proxyToolNames.length === 0) {
+			logger.warn('Proxy tools requested but no proxy tools are configured');
 		}
 
-		// 2. Get base settings (explicit request-local userSettings, or scope-driven defaults + experimental flags)
-		const baseSettings = await this.getUserSettings(context);
+		const configuredIds = [...baseIds, ...mixes.flatMap((name) => BOUQUETS[name]?.builtInTools ?? [])];
+		const resolvedIds = this.resolveToolIds(configuredIds);
+		const withProxyIds = wantsProxy ? [...new Set([...resolvedIds, ...proxyToolNames])] : resolvedIds;
+		const enabledToolIds = this.applyCapabilityVisibility(withProxyIds, capabilities);
 
-		// 3. Apply mix if specified and we have base settings
-		if (mixList.length > 0 && baseSettings) {
-			const validMixes = mixList.filter((mixName) => {
-				const isValid = Boolean(BOUQUETS[mixName]);
-				if (!isValid) {
-					logger.warn({ mixName }, 'Ignoring invalid mix bouquet name');
-				}
-				return isValid;
-			});
-
-			if (validMixes.length > 0) {
-				const includesProxyMix = validMixes.includes('proxy');
-				const mixedTools = validMixes.flatMap((mixName) => BOUQUETS[mixName]?.builtInTools ?? []);
-				const combinedTools = [...new Set([...baseSettings.builtInTools, ...mixedTools])];
-				let enabledToolIds = this.resolveToolIds(combinedTools);
-				if (includesProxyMix && proxyToolNames.length > 0) {
-					enabledToolIds = this.appendProxyTools(enabledToolIds);
-				} else if (includesProxyMix && proxyToolNames.length === 0) {
-					logger.warn('Proxy mix requested but no proxy tools are configured');
-				}
-				enabledToolIds = this.applyCapabilityVisibility(enabledToolIds, capabilities);
-
-				logger.debug(
-					{
-						mix: validMixes,
-						baseToolCount: baseSettings.builtInTools.length,
-						mixToolCount: mixedTools.length,
-						finalToolCount: enabledToolIds.length,
-					},
-					'Applying mix to base tool selection'
-				);
-
-				return {
-					mode: ToolSelectionMode.MIX,
-					enabledToolIds,
-					behaviorFlags: this.getBehaviorFlags(combinedTools, enabledToolIds, capabilities),
-					capabilities,
-					reason: `User settings + mix(${validMixes.join(',')})`,
-					baseSettings,
-					mixedBouquet: validMixes,
-				};
-			}
-		}
-
-		// 4. Use base settings if available
-		if (baseSettings) {
-			const mode = this.apiClient.getTransportInfo()?.externalApiMode
+		let mode: ToolSelectionMode;
+		let reason: string;
+		if (preset) {
+			mode = ToolSelectionMode.BOUQUET_OVERRIDE;
+			reason = `Bouquet override: ${bouquet}${mixList.includes('proxy') ? ' + proxy mix' : ''}`;
+		} else if (mixes.length > 0) {
+			mode = ToolSelectionMode.MIX;
+			reason = `${baseSettings ? 'User settings' : 'Scope-based defaults'} + mix(${mixes.join(',')})`;
+		} else if (baseSettings) {
+			mode = this.apiClient.getTransportInfo()?.externalApiMode
 				? ToolSelectionMode.EXTERNAL_API
 				: ToolSelectionMode.INTERNAL_API;
-
-			const enabledToolIds = this.resolveToolIds(baseSettings.builtInTools);
-			const visibleToolIds = this.applyCapabilityVisibility(enabledToolIds, capabilities);
-
-			logger.debug(
-				{
-					mode,
-					enabledToolIds: visibleToolIds,
-				},
-				'Using scope-based tool selection'
-			);
-
-			return {
-				mode,
-				enabledToolIds: visibleToolIds,
-				behaviorFlags: this.getBehaviorFlags(baseSettings.builtInTools, visibleToolIds, capabilities),
-				capabilities,
-				reason: mode === ToolSelectionMode.EXTERNAL_API ? `External API user settings` : `Internal API user settings`,
-				baseSettings,
-			};
+			reason = mode === ToolSelectionMode.EXTERNAL_API ? 'External API user settings' : 'Internal API user settings';
+		} else {
+			mode = ToolSelectionMode.FALLBACK;
+			reason = 'Scope-based defaults';
 		}
 
-		// 5. Fallback (scope-driven defaults + startup proxy tools + any mix)
-		const fallbackMixes = mixList.filter((mixName) => {
-			const isValid = Boolean(BOUQUETS[mixName]);
-			if (!isValid) {
-				logger.warn({ mixName }, 'Ignoring invalid mix bouquet name');
-			}
-			return isValid;
-		});
-		const fallbackMixTools = fallbackMixes.flatMap((mixName) => BOUQUETS[mixName]?.builtInTools ?? []);
-		const configuredIds = [...ALL_BUILTIN_TOOL_IDS, ...proxyToolNames, ...fallbackMixTools];
-		let enabledToolIds = this.resolveToolIds(configuredIds);
-		if (includesProxyMix && proxyToolNames.length > 0) {
-			enabledToolIds = this.appendProxyTools(enabledToolIds);
-		} else if (includesProxyMix && proxyToolNames.length === 0) {
-			logger.warn('Proxy mix requested but no proxy tools are configured');
-		}
-		enabledToolIds = this.applyCapabilityVisibility(enabledToolIds, capabilities);
+		logger.debug({ mode, bouquet, mix: mixes, enabledToolIds }, reason);
+
 		return {
-			mode: ToolSelectionMode.FALLBACK,
+			mode,
 			enabledToolIds,
-			behaviorFlags: this.getBehaviorFlags(configuredIds, enabledToolIds, capabilities),
+			behaviorFlags: this.getBehaviorFlags(configuredIds, capabilities),
 			capabilities,
-			reason: `Scope-based defaults${fallbackMixes.length > 0 ? ` + mix(${fallbackMixes.join(',')})` : ''}`,
-			mixedBouquet: fallbackMixes.length > 0 ? fallbackMixes : undefined,
+			reason,
+			...(baseSettings ? { baseSettings } : {}),
+			...(mixes.length > 0 ? { mixedBouquet: mixes } : {}),
 		};
 	}
 
@@ -361,7 +245,7 @@ export class ToolSelectionStrategy {
 			const combined = [...context.userSettings.builtInTools, ...(context.userSettings.experimental ?? [])];
 			return {
 				...context.userSettings,
-				builtInTools: this.filterSupportedConfigIds([...new Set(combined)]),
+				builtInTools: [...new Set(combined)],
 			};
 		}
 

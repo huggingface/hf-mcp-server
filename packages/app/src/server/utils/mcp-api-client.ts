@@ -18,26 +18,17 @@ export interface ApiClientConfig {
 
 interface RawExternalMcpSettings {
 	experimental?: unknown;
-	builtInTools?: unknown;
 	spaceTools?: AppSettings['spaceTools'];
 }
 
-function extractRecognizedExperimentalIds(
-	payload: RawExternalMcpSettings,
-	allowedExperimentalIds: readonly string[] = EXPERIMENTAL_TOOL_IDS
-): string[] {
-	if (allowedExperimentalIds.length === 0) {
+function extractRecognizedExperimentalIds(payload: RawExternalMcpSettings): string[] {
+	if (EXPERIMENTAL_TOOL_IDS.length === 0 || !Array.isArray(payload.experimental)) {
 		return [];
 	}
-	const allowed = new Set(allowedExperimentalIds);
-	const rawCandidates: unknown[] = Array.isArray(payload.experimental)
-		? payload.experimental
-		: Array.isArray(payload.builtInTools)
-			? payload.builtInTools
-			: [];
+	const allowed = new Set(EXPERIMENTAL_TOOL_IDS);
 	const result: string[] = [];
 	const seen = new Set<string>();
-	for (const entry of rawCandidates) {
+	for (const entry of payload.experimental) {
 		if (typeof entry === 'string' && allowed.has(entry) && !seen.has(entry)) {
 			seen.add(entry);
 			result.push(entry);
@@ -59,19 +50,12 @@ export class McpApiClient {
 		return this.transportInfo;
 	}
 
-	async getSettings(
-		overrideToken?: string,
-		allowedExperimentalIds: readonly string[] = EXPERIMENTAL_TOOL_IDS
-	): Promise<AppSettings> {
+	async getSettings(overrideToken?: string): Promise<AppSettings> {
 		const apiTimeout = process.env.HF_API_TIMEOUT ? parseInt(process.env.HF_API_TIMEOUT, 10) : 12500;
 
 		switch (this.config.type) {
 			case 'static':
-				return {
-					builtInTools: [...DEFAULT_SETTINGS.builtInTools],
-					experimental: [],
-					spaceTools: (DEFAULT_SETTINGS.spaceTools ?? []).map((spaceTool) => ({ ...spaceTool })),
-				};
+				return DEFAULT_SETTINGS;
 
 			case 'external':
 				if (!this.config.externalUrl) {
@@ -87,14 +71,11 @@ export class McpApiClient {
 						return BOUQUET_FALLBACK;
 					}
 
-					const headers: Record<string, string> = {};
-					const hasToken = true; // We know we have a token at this point
-
-					headers['Authorization'] = `Bearer ${token}`;
-
-					// Add timeout using HF_API_TIMEOUT or default to 12.5 seconds
-					headers['accept'] = 'application/json';
-					headers['cache-control'] = 'no-cache';
+					const headers: Record<string, string> = {
+						Authorization: `Bearer ${token}`,
+						accept: 'application/json',
+						'cache-control': 'no-cache',
+					};
 
 					const parsedExternalUrl = new URL(this.config.externalUrl);
 					const externalIsLocalhost = isLocalhostHostname(parsedExternalUrl.hostname);
@@ -117,7 +98,7 @@ export class McpApiClient {
 
 					if (!response.ok) {
 						// Record metrics for error responses
-						apiMetrics.recordCall(hasToken, response.status);
+						apiMetrics.recordCall(true, response.status);
 
 						// Debug level logging for auth errors
 						if (response.status === 401 || response.status === 403) {
@@ -131,13 +112,13 @@ export class McpApiClient {
 					}
 
 					// Record metrics for successful responses
-					apiMetrics.recordCall(hasToken, response.status);
+					apiMetrics.recordCall(true, response.status);
 					const raw = (await response.json()) as RawExternalMcpSettings;
-					const experimental = extractRecognizedExperimentalIds(raw ?? {}, allowedExperimentalIds);
+					const experimental = extractRecognizedExperimentalIds(raw);
 					return {
 						builtInTools: [...DEFAULT_SETTINGS.builtInTools, ...experimental],
 						experimental,
-						spaceTools: Array.isArray(raw?.spaceTools) ? raw.spaceTools : [],
+						spaceTools: Array.isArray(raw.spaceTools) ? raw.spaceTools : [],
 					};
 				} catch (error) {
 					logger.warn({ error }, 'Error fetching settings from external API - defaulting to fallback bouquet');

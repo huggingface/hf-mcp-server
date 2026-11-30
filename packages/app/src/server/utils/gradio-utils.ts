@@ -99,12 +99,30 @@ interface ParsedGradioSpace {
  * parseGradioSpaceIds('microsoft/Florence-2-large,acme/foo') // [{ name: 'microsoft/Florence-2-large' }, { name: 'acme/foo' }]
  * parseGradioSpaceIds('none') // []
  */
+/**
+ * Returns true when a `?gradio=` parameter explicitly disables Gradio Spaces (`none`, case-insensitive).
+ */
+export function isGradioDisabled(gradioParam: string | undefined): boolean {
+	return typeof gradioParam === 'string' && gradioParam.trim().toLowerCase() === 'none';
+}
+
+/**
+ * Extracts explicit Space IDs from request headers (`x-mcp-gradio`), treating `none`
+ * (case-insensitive) as disabled.
+ */
+export function explicitGradioSpaces(headers?: Record<string, string> | null): string[] {
+	const gradio = headers?.['x-mcp-gradio'];
+	if (!gradio || isGradioDisabled(gradio)) {
+		return [];
+	}
+	return parseGradioSpaceIds(gradio).map((s) => s.name);
+}
+
 export function parseGradioSpaceIds(gradioParam: string): ParsedGradioSpace[] {
 	const spaces: ParsedGradioSpace[] = [];
-	const trimmed = gradioParam.trim();
 
 	// Treat special sentinel "none" as "disable gradio"
-	if (trimmed.toLowerCase() === 'none') {
+	if (isGradioDisabled(gradioParam)) {
 		return spaces;
 	}
 

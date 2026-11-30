@@ -5,9 +5,6 @@ import { Buffer } from 'node:buffer';
 import { performance } from 'node:perf_hooks';
 import {
 	PTC_INSTRUCTIONS,
-	RepoSearchTool,
-	REPO_SEARCH_TOOL_CONFIG,
-	type RepoSearchParams,
 	CreateRepoTool,
 	formatCreateRepoResult,
 	type CreateRepoParams,
@@ -48,6 +45,8 @@ import {
 	type ToolResult,
 	VIEW_PARAMETERS,
 	HF_FS_WRITE_TOOL_ID,
+	HF_WHOAMI_TOOL_ID,
+	resolveAuthCapabilities,
 	memoizeJsonSchemaConversion,
 } from '@llmindset/hf-mcp';
 
@@ -56,7 +55,7 @@ import type { McpApiClient } from './utils/mcp-api-client.js';
 import { logger } from './utils/logger.js';
 import { normalizeDynamicSpaceOperation, withDynamicSpaceOutcome } from './utils/dynamic-space-outcome.js';
 import { logToolQuery, logGradioEvent, type QueryLoggerOptions } from './utils/query-logger.js';
-import { BOUQUET_FALLBACK, type AppSettings } from '../shared/settings.js';
+import type { AppSettings } from '../shared/settings.js';
 import { extractAuthBouquetAndMix } from './utils/auth-utils.js';
 import {
 	ToolSelectionMode,
@@ -318,12 +317,16 @@ export const createServerFactory = (sharedApiClient: McpApiClient): ServerFactor
 		const clientDenied = isClientDenied(sessionInfo?.clientInfo?.name, headers?.['user-agent']);
 		const hasSkills = !!skillCatalog?.entries.length && !clientDenied;
 
+		// Resolve capabilities once (reusing transport-resolved capabilities when available).
+		const capabilities = sessionInfo?.capabilities ?? resolveAuthCapabilities(hfToken, userDetails);
+
 		// Select tools before registering them on the new server.
 		const toolSelectionContext: ToolSelectionContext = {
 			headers,
 			userSettings,
 			hfToken,
 			userDetails,
+			capabilities,
 		};
 		const toolSelection = await toolSelectionStrategy.selectTools(toolSelectionContext);
 
@@ -379,6 +382,7 @@ export const createServerFactory = (sharedApiClient: McpApiClient): ServerFactor
 				bouquet: ptcBouquet,
 				hfToken,
 				user: userDetails,
+				capabilities: toolSelection.capabilities,
 				clientInfo: sessionInfo?.clientInfo,
 				disabledTools,
 				logOptions: getLoggingOptions(),
@@ -398,7 +402,7 @@ export const createServerFactory = (sharedApiClient: McpApiClient): ServerFactor
 		}
 
 		const hasJobsTool =
-			userSettings === BOUQUET_FALLBACK && toolSelection.mode !== ToolSelectionMode.BOUQUET_OVERRIDE
+			sessionInfo?.discoveryOnly && toolSelection.mode !== ToolSelectionMode.BOUQUET_OVERRIDE
 				? toolSelection.capabilities.canManageJobsAndSandboxes && !disabledTools.has(HF_JOBS_TOOL_CONFIG.name)
 				: shouldRegisterSelectedTool(HF_JOBS_TOOL_CONFIG.name);
 		const hasEvents = canOfferEvents && hasJobsTool;
@@ -413,9 +417,9 @@ export const createServerFactory = (sharedApiClient: McpApiClient): ServerFactor
 		const whoDescription =
 			'Inspect the current Hugging Face authentication context, including the account, visible organization memberships, and credential access details. Read-only and never returns credential values.';
 
-		if (shouldRegisterFixedTool('hf_whoami')) {
+		if (shouldRegisterFixedTool(HF_WHOAMI_TOOL_ID)) {
 			server.registerTool(
-				'hf_whoami',
+				HF_WHOAMI_TOOL_ID,
 				{
 					title: 'Hugging Face User Info',
 					description: whoDescription,
@@ -434,41 +438,6 @@ export const createServerFactory = (sharedApiClient: McpApiClient): ServerFactor
 					return {
 						structuredContent: { ...result },
 						content: [{ type: 'text', text: formatHfWhoamiMarkdown(result) }],
-					};
-				}
-			);
-		}
-
-		if (shouldRegisterSelectedTool(REPO_SEARCH_TOOL_CONFIG.name)) {
-			server.registerTool(
-				REPO_SEARCH_TOOL_CONFIG.name,
-				{
-					title: REPO_SEARCH_TOOL_CONFIG.title,
-					description: REPO_SEARCH_TOOL_CONFIG.description,
-					inputSchema: REPO_SEARCH_TOOL_CONFIG.schema,
-					annotations: REPO_SEARCH_TOOL_CONFIG.annotations,
-				},
-				async (params: RepoSearchParams) => {
-					const result = await runWithQueryLogging(
-						logToolQuery,
-						{
-							methodName: REPO_SEARCH_TOOL_CONFIG.name,
-							query: params.query || `sort:${params.sort || 'trendingScore'}`,
-							parameters: params,
-							baseOptions: getLoggingOptions(),
-							successOptions: (formatted) => ({
-								totalResults: formatted.totalResults,
-								resultsShared: formatted.resultsShared,
-								responseCharCount: formatted.formatted.length,
-							}),
-						},
-						async () => {
-							const repoSearch = new RepoSearchTool(hfToken);
-							return repoSearch.searchWithParams(params);
-						}
-					);
-					return {
-						content: [{ type: 'text', text: result.formatted }],
 					};
 				}
 			);
@@ -642,47 +611,45 @@ export const createServerFactory = (sharedApiClient: McpApiClient): ServerFactor
 
 		if (shouldRegisterSelectedTool(HF_FS_WRITE_TOOL_ID)) {
 			const hfFsWriteToolConfig = HfFsWriteTool.createToolConfig();
-			if (shouldRegisterFixedTool(hfFsWriteToolConfig.name)) {
-				server.registerTool(
-					hfFsWriteToolConfig.name,
-					{
-						title: hfFsWriteToolConfig.title,
-						description: hfFsWriteToolConfig.description,
-						inputSchema: hfFsWriteToolConfig.schema,
-						outputSchema: hfFsWriteToolConfig.outputSchema,
-						annotations: hfFsWriteToolConfig.annotations,
-					},
-					async (request: HfFsWriteRequest) => {
-						const result = await runWithQueryLogging(
-							logToolQuery,
-							{
-								methodName: hfFsWriteToolConfig.name,
-								query: [request.cmd, ...request.args].join(' '),
-								parameters: {
-									cmd: request.cmd,
-									args: request.args,
-									content_type:
-										request.cmd === 'put' ? (request.args.includes('--base64') ? 'base64' : 'text') : undefined,
-								},
-								baseOptions: getLoggingOptions(),
-								successOptions: (writeResult) => ({
-									totalResults: 1,
-									resultsShared: 1,
-									responseCharCount: formatHfFsWriteMarkdown(writeResult).length,
-								}),
+			server.registerTool(
+				hfFsWriteToolConfig.name,
+				{
+					title: hfFsWriteToolConfig.title,
+					description: hfFsWriteToolConfig.description,
+					inputSchema: hfFsWriteToolConfig.schema,
+					outputSchema: hfFsWriteToolConfig.outputSchema,
+					annotations: hfFsWriteToolConfig.annotations,
+				},
+				async (request: HfFsWriteRequest) => {
+					const result = await runWithQueryLogging(
+						logToolQuery,
+						{
+							methodName: hfFsWriteToolConfig.name,
+							query: [request.cmd, ...request.args].join(' '),
+							parameters: {
+								cmd: request.cmd,
+								args: request.args,
+								content_type:
+									request.cmd === 'put' ? (request.args.includes('--base64') ? 'base64' : 'text') : undefined,
 							},
-							async () => {
-								const tool = new HfFsWriteTool(hfToken, undefined);
-								return await tool.run(request);
-							}
-						);
-						return {
-							structuredContent: { ...result },
-							content: [{ type: 'text', text: formatHfFsWriteMarkdown(result) }],
-						};
-					}
-				);
-			}
+							baseOptions: getLoggingOptions(),
+							successOptions: (writeResult) => ({
+								totalResults: 1,
+								resultsShared: 1,
+								responseCharCount: formatHfFsWriteMarkdown(writeResult).length,
+							}),
+						},
+						async () => {
+							const tool = new HfFsWriteTool(hfToken, undefined);
+							return await tool.run(request);
+						}
+					);
+					return {
+						structuredContent: { ...result },
+						content: [{ type: 'text', text: formatHfFsWriteMarkdown(result) }],
+					};
+				}
+			);
 		}
 
 		if (shouldRegisterSelectedTool(HF_JOBS_TOOL_CONFIG.name)) {

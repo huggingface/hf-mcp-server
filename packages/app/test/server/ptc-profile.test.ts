@@ -10,6 +10,7 @@ import {
 	PtcError,
 	callPtcTool,
 	getPtcTool,
+	ptcAccessTier,
 	ptcToolsForCapabilities,
 	resolveAuthCapabilities,
 } from '@llmindset/hf-mcp';
@@ -23,7 +24,7 @@ import {
 } from '../../src/server/utils/direct-tool-settings.js';
 import { definitionTagsPolicy } from '../../src/server/definition-tags/policy.js';
 import { definitionTagsMemoKey } from '../../src/server/definition-tags/memo.js';
-import { getPtcMetrics, ptcAccess, resetPtcMetricsForTests } from '../../src/server/ptc/index.js';
+import { getPtcMetrics, resetPtcMetricsForTests } from '../../src/server/ptc/index.js';
 import type { ServerRequestContext } from '../../src/server/transport/base-transport.js';
 import { StatelessHttpTransport } from '../../src/server/transport/stateless-http-transport.js';
 import * as hfWhoamiClient from '../../src/server/utils/hf-whoami-client.js';
@@ -148,25 +149,27 @@ describe('PTC bouquet registration', () => {
 	});
 
 	it('derives access tier from resolved token capabilities', () => {
-		expect(ptcAccess(undefined, undefined)).toBe('anonymous');
-		expect(ptcAccess('hf_x', undefined)).toBe('authenticated');
-		expect(ptcAccess('hf_x', user('read'))).toBe('authenticated');
-		expect(ptcAccess('hf_x', user('write'))).toBe('write');
+		expect(ptcAccessTier(resolveAuthCapabilities(undefined, undefined))).toBe('anonymous');
+		expect(ptcAccessTier(resolveAuthCapabilities('hf_x', undefined))).toBe('authenticated');
+		expect(ptcAccessTier(resolveAuthCapabilities('hf_x', user('read')))).toBe('authenticated');
+		expect(ptcAccessTier(resolveAuthCapabilities('hf_x', user('write')))).toBe('write');
 		// Fine-grained PAT without write/job permissions is authenticated read-only, not write.
-		expect(ptcAccess('hf_x', user('fineGrained'))).toBe('authenticated');
+		expect(ptcAccessTier(resolveAuthCapabilities('hf_x', user('fineGrained')))).toBe('authenticated');
 		expect(
-			ptcAccess('hf_x', {
-				...user('fineGrained'),
-				auth: {
-					type: 'access_token',
-					accessToken: {
-						displayName: 'fg-write',
-						role: 'fineGrained',
-						createdAt: '2026-01-01T00:00:00.000Z',
-						fineGrained: { scoped: [{ entity: { _id: 'e1', type: 'user' }, permissions: ['repo.write'] }] },
+			ptcAccessTier(
+				resolveAuthCapabilities('hf_x', {
+					...user('fineGrained'),
+					auth: {
+						type: 'access_token',
+						accessToken: {
+							displayName: 'fg-write',
+							role: 'fineGrained',
+							createdAt: '2026-01-01T00:00:00.000Z',
+							fineGrained: { scoped: [{ entity: { _id: 'e1', type: 'user' }, permissions: ['repo.write'] }] },
+						},
 					},
-				},
-			})
+				})
+			)
 		).toBe('write');
 	});
 

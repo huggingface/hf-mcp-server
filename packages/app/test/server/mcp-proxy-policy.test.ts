@@ -1,6 +1,7 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { Client, InMemoryTransport } from '@modelcontextprotocol/client';
 import { McpServer } from '@modelcontextprotocol/server';
+import { ANONYMOUS_CAPABILITIES, FULL_WRITE_CAPABILITIES } from '@llmindset/hf-mcp';
 import { createProxyServerFactory, registerProxyToolsFromConfig } from '../../src/server/mcp-proxy.js';
 import { McpApiClient } from '../../src/server/utils/mcp-api-client.js';
 import { createProxyAppResourceUri } from '../../src/server/utils/proxy-apps.js';
@@ -102,9 +103,16 @@ describe('runtime proxy access policy', () => {
 				// Keep list methods available so we can verify proxy tools AND resources are absent.
 				server.registerTool('local', { inputSchema: {} }, async () => ({ content: [] }));
 				server.registerResource('local', 'test://local', {}, async () => ({ contents: [] }));
-				registerProxyToolsFromConfig(server, [proxyConfig({ allowAnonymous })], undefined, enabledToolIds, {
-					isAuthenticated: true, // Logging context is not an authentication credential.
-				});
+				registerProxyToolsFromConfig(
+					server,
+					[proxyConfig({ allowAnonymous })],
+					undefined,
+					ANONYMOUS_CAPABILITIES,
+					enabledToolIds,
+					{
+						isAuthenticated: true, // Logging context is not an authentication credential.
+					}
+				);
 
 				await withClient(server, async (client) => {
 					expect((await client.listTools()).tools.map((tool) => tool.name)).toEqual(['local']);
@@ -124,7 +132,12 @@ describe('runtime proxy access policy', () => {
 		'allows explicit public access without credentials (forward=%s)',
 		async (forwardHfToken) => {
 			const server = createServer();
-			registerProxyToolsFromConfig(server, [proxyConfig({ allowAnonymous: true, forwardHfToken })], undefined);
+			registerProxyToolsFromConfig(
+				server,
+				[proxyConfig({ allowAnonymous: true, forwardHfToken })],
+				undefined,
+				ANONYMOUS_CAPABILITIES
+			);
 			await withClient(server, invokeProxy);
 			expectDownstreamToken(undefined);
 		}
@@ -136,7 +149,7 @@ describe('runtime proxy access policy', () => {
 			const server = createServer();
 			const registerTool = vi.spyOn(server, 'registerTool');
 			const registerResource = vi.spyOn(server, 'registerResource');
-			registerProxyToolsFromConfig(server, [proxyConfig()], HF_TOKEN, enabledToolIds);
+			registerProxyToolsFromConfig(server, [proxyConfig()], HF_TOKEN, FULL_WRITE_CAPABILITIES, enabledToolIds);
 			expect(registerTool).not.toHaveBeenCalled();
 			expect(registerResource).not.toHaveBeenCalled();
 			await server.close();
@@ -144,7 +157,7 @@ describe('runtime proxy access policy', () => {
 		vi.stubEnv('DISABLE_TOOLS', '');
 		const server = createServer();
 		const registerTool = vi.spyOn(server, 'registerTool');
-		registerProxyToolsFromConfig(server, [proxyConfig()], HF_TOKEN, []);
+		registerProxyToolsFromConfig(server, [proxyConfig()], HF_TOKEN, FULL_WRITE_CAPABILITIES, []);
 		expect(registerTool).not.toHaveBeenCalled();
 		await server.close();
 	});
@@ -156,7 +169,13 @@ describe('runtime proxy credential forwarding', () => {
 			`allows authenticated access with allowAnonymous=${String(allowAnonymous)}, forwarding=%s`,
 			async (forwardHfToken) => {
 				const server = createServer();
-				registerProxyToolsFromConfig(server, [proxyConfig({ allowAnonymous, forwardHfToken })], HF_TOKEN, ['remote']);
+				registerProxyToolsFromConfig(
+					server,
+					[proxyConfig({ allowAnonymous, forwardHfToken })],
+					HF_TOKEN,
+					FULL_WRITE_CAPABILITIES,
+					['remote']
+				);
 				await withClient(server, invokeProxy);
 				expectDownstreamToken(forwardHfToken === false ? undefined : HF_TOKEN);
 			}
@@ -235,9 +254,9 @@ describe('runtime proxy credential forwarding', () => {
 		const first = createServer();
 		const second = createServer();
 		const anonymous = createServer();
-		registerProxyToolsFromConfig(first, [config], HF_TOKEN);
-		registerProxyToolsFromConfig(second, [config], 'hf_dummy_second_caller');
-		registerProxyToolsFromConfig(anonymous, [config], undefined);
+		registerProxyToolsFromConfig(first, [config], HF_TOKEN, FULL_WRITE_CAPABILITIES);
+		registerProxyToolsFromConfig(second, [config], 'hf_dummy_second_caller', FULL_WRITE_CAPABILITIES);
+		registerProxyToolsFromConfig(anonymous, [config], undefined, ANONYMOUS_CAPABILITIES);
 		await withClient(first, invokeProxy);
 		expectDownstreamToken(HF_TOKEN);
 		await withClient(second, invokeProxy);
@@ -252,10 +271,11 @@ describe('runtime proxy credential forwarding', () => {
 		registerProxyToolsFromConfig(
 			server,
 			[proxyConfig({ forwardHfToken: false }), proxyConfig({ forwardHfToken: true })],
-			HF_TOKEN
+			HF_TOKEN,
+			FULL_WRITE_CAPABILITIES
 		);
 		// Exercise the existing-server duplicate guard as well as duplicates within one config list.
-		registerProxyToolsFromConfig(server, [proxyConfig({ forwardHfToken: true })], HF_TOKEN);
+		registerProxyToolsFromConfig(server, [proxyConfig({ forwardHfToken: true })], HF_TOKEN, FULL_WRITE_CAPABILITIES);
 		await withClient(server, async (client) => {
 			expect((await client.listTools()).tools).toHaveLength(1);
 			expect((await client.listResources()).resources).toHaveLength(1);

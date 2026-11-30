@@ -576,7 +576,7 @@ describe('ToolSelectionStrategy', () => {
 			expect(result.enabledToolIds).toEqual(withHfFs(expectedTools));
 		});
 
-		it('should ignore mix when no user settings available', async () => {
+		it('should report MIX mode when mixing into scope-based defaults', async () => {
 			const context: ToolSelectionContext = {
 				headers: { 'x-mcp-mix': 'hf_api' },
 				hfToken: 'test-token',
@@ -585,8 +585,7 @@ describe('ToolSelectionStrategy', () => {
 
 			const result = await strategy.selectTools(context);
 
-			// Should fall through to fallback since no user settings to mix with
-			expect(result.mode).toBe(ToolSelectionMode.FALLBACK);
+			expect(result.mode).toBe(ToolSelectionMode.MIX);
 			expect(result.enabledToolIds).toEqual(normalizeBuiltInTools([...ALL_BUILTIN_TOOL_IDS, ...TOOL_ID_GROUPS.hf_api]));
 		});
 
@@ -777,7 +776,6 @@ describe('ToolSelectionStrategy', () => {
 
 			expect(result.mode).toBe(ToolSelectionMode.EXTERNAL_API);
 			expect(result.enabledToolIds).toEqual([HF_FS_WRITE_TOOL_ID, HF_FS_TOOL_ID]);
-			expect(result.behaviorFlags.enableHfFsWrite).toBe(true);
 			expect(result.reason).toBe('External API user settings');
 		});
 
@@ -862,7 +860,7 @@ describe('ToolSelectionStrategy', () => {
 			expect(result.enabledToolIds).toContain(HF_FS_TOOL_ID);
 		});
 
-		it('should apply sandbox mix in fallback mode', async () => {
+		it('should apply sandbox mix onto scope-based defaults in MIX mode', async () => {
 			const context: ToolSelectionContext = {
 				headers: { 'x-mcp-mix': 'sandbox' },
 				hfToken: 'test-token',
@@ -871,7 +869,7 @@ describe('ToolSelectionStrategy', () => {
 
 			const result = await strategy.selectTools(context);
 
-			expect(result.mode).toBe(ToolSelectionMode.FALLBACK);
+			expect(result.mode).toBe(ToolSelectionMode.MIX);
 			expect(result.enabledToolIds).toEqual(
 				normalizeBuiltInTools([
 					...ALL_BUILTIN_TOOL_IDS,
@@ -901,7 +899,6 @@ describe('ToolSelectionStrategy', () => {
 			expect(result.enabledToolIds).toEqual([HF_FS_WRITE_TOOL_ID, HF_FS_TOOL_ID]);
 			expect(result.behaviorFlags).toEqual({
 				stripGradioImages: true,
-				enableHfFsWrite: true,
 			});
 		});
 
@@ -914,7 +911,6 @@ describe('ToolSelectionStrategy', () => {
 			expect(result.enabledToolIds).toEqual([HF_FS_TOOL_ID]);
 			expect(result.behaviorFlags).toEqual({
 				stripGradioImages: false,
-				enableHfFsWrite: false,
 			});
 		});
 	});
@@ -1062,7 +1058,6 @@ describe('ToolSelectionStrategy', () => {
 				capabilities: readOnlyCapabilities,
 			});
 			expect(internResult.enabledToolIds).toEqual([HUB_REPO_DETAILS_TOOL_ID, HF_FS_TOOL_ID]);
-			expect(internResult.behaviorFlags.enableHfFsWrite).toBe(false);
 
 			const jobsResult = await strategy.selectTools({
 				headers: { 'x-mcp-bouquet': 'jobs' },
@@ -1085,7 +1080,6 @@ describe('ToolSelectionStrategy', () => {
 				capabilities: writeOnlyCapabilities,
 			});
 			expect(writeBouquetResult.enabledToolIds).toEqual([HF_FS_WRITE_TOOL_ID, HF_FS_TOOL_ID]);
-			expect(writeBouquetResult.behaviorFlags.enableHfFsWrite).toBe(true);
 		});
 	});
 });

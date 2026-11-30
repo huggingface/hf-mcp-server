@@ -1,6 +1,6 @@
 import { Buffer } from 'node:buffer';
 import { describe, expect, it } from 'vitest';
-import { getGrantedOAuthScopes } from '../../../src/server/utils/oauth-scopes.js';
+import { getGrantedOAuthScopes } from '@llmindset/hf-mcp';
 
 function oauthToken(payload: Record<string, unknown>): string {
 	const header = Buffer.from(JSON.stringify({ alg: 'RS256', typ: 'JWT' })).toString('base64url');

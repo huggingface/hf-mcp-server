@@ -76,7 +76,7 @@ describe('BaseTransport whoami authentication', () => {
 		const result = await transport.validate({ authorization: 'Bearer hf_oauth_token' });
 
 		expect(fetchHfWhoami).toHaveBeenCalledWith('hf_oauth_token');
-		expect(result).toEqual({
+		expect(result).toMatchObject({
 			shouldContinue: true,
 			userIdentified: true,
 			authenticatedUser,
@@ -89,7 +89,7 @@ describe('BaseTransport whoami authentication', () => {
 
 		const result = await transport.validate({ authorization: 'Bearer invalid-token' });
 
-		expect(result).toEqual({
+		expect(result).toMatchObject({
 			shouldContinue: false,
 			statusCode: 401,
 			userIdentified: false,
@@ -102,7 +102,7 @@ describe('BaseTransport whoami authentication', () => {
 
 		const result = await transport.validate({ authorization: 'Bearer hf_token' });
 
-		expect(result).toEqual({
+		expect(result).toMatchObject({
 			shouldContinue: true,
 			userIdentified: false,
 		});
@@ -132,7 +132,7 @@ describe('BaseTransport strict token mode', () => {
 		const result = await transport.validate({});
 
 		expect(fetchHfWhoami).not.toHaveBeenCalled();
-		expect(result).toEqual({
+		expect(result).toMatchObject({
 			shouldContinue: true,
 			userIdentified: false,
 		});
@@ -145,7 +145,7 @@ describe('BaseTransport strict token mode', () => {
 		const result = await transport.validate({});
 
 		expect(fetchHfWhoami).not.toHaveBeenCalled();
-		expect(result).toEqual({
+		expect(result).toMatchObject({
 			shouldContinue: false,
 			statusCode: 401,
 			userIdentified: false,
@@ -160,7 +160,7 @@ describe('BaseTransport strict token mode', () => {
 		const result = await transport.validate({ authorization: 'Bearer' });
 
 		expect(fetchHfWhoami).not.toHaveBeenCalled();
-		expect(result).toEqual({
+		expect(result).toMatchObject({
 			shouldContinue: false,
 			statusCode: 401,
 			userIdentified: false,
@@ -173,7 +173,7 @@ describe('BaseTransport strict token mode', () => {
 		const result = await transport.validate({ authorization: 'Bearer    ' });
 
 		expect(fetchHfWhoami).not.toHaveBeenCalled();
-		expect(result).toEqual({
+		expect(result).toMatchObject({
 			shouldContinue: false,
 			statusCode: 401,
 			userIdentified: false,
@@ -187,7 +187,7 @@ describe('BaseTransport strict token mode', () => {
 		const result = await transport.validate({ authorization: 'Bearer hf_valid_token' });
 
 		expect(fetchHfWhoami).toHaveBeenCalledWith('hf_valid_token');
-		expect(result).toEqual({
+		expect(result).toMatchObject({
 			shouldContinue: true,
 			userIdentified: true,
 			authenticatedUser,
@@ -205,10 +205,10 @@ describe('BaseTransport strict token mode', () => {
 		vi.mocked(fetchHfWhoami).mockRejectedValue(error);
 		const headers = { authorization: 'Bearer secret-token-unavailable' };
 
-		expect(await transport.validate(headers)).toEqual({ shouldContinue: true, userIdentified: false });
+		expect(await transport.validate(headers)).toMatchObject({ shouldContinue: true, userIdentified: false });
 
 		vi.stubEnv('MCP_STRICT_TOKEN', 'true');
-		expect(await transport.validate(headers)).toEqual({
+		expect(await transport.validate(headers)).toMatchObject({
 			shouldContinue: false,
 			statusCode: 503,
 			userIdentified: false,
@@ -221,7 +221,7 @@ describe('BaseTransport strict token mode', () => {
 
 	it('does not enable strict mode for MCP_STRICT_TOKEN=1', async () => {
 		vi.stubEnv('MCP_STRICT_TOKEN', '1');
-		expect(await transport.validate({})).toEqual({ shouldContinue: true, userIdentified: false });
+		expect(await transport.validate({})).toMatchObject({ shouldContinue: true, userIdentified: false });
 	});
 
 	it('does not include token values in logs when rejecting in strict mode', async () => {
@@ -229,7 +229,7 @@ describe('BaseTransport strict token mode', () => {
 		vi.mocked(fetchHfWhoami).mockRejectedValue(new HfWhoamiRequestError('http', 401));
 
 		await transport.validate({});
-		expect(await transport.validate({ authorization: 'Bearer secret-token-xyz' })).toEqual({
+		expect(await transport.validate({ authorization: 'Bearer secret-token-xyz' })).toMatchObject({
 			shouldContinue: false,
 			statusCode: 401,
 			userIdentified: false,

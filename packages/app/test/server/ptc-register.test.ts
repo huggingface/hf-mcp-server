@@ -1,6 +1,6 @@
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import type { McpServer } from '@modelcontextprotocol/server';
-import { callPtcTool, PtcError } from '@llmindset/hf-mcp';
+import { callPtcTool, FULL_WRITE_CAPABILITIES, PtcError } from '@llmindset/hf-mcp';
 import { redactLoggedValue, registerPtcTools } from '../../src/server/ptc/register.js';
 import * as queryLogger from '../../src/server/utils/query-logger.js';
 import * as metrics from '../../src/server/ptc/metrics.js';
@@ -26,6 +26,7 @@ function register(): Map<string, Registered> {
 	registerPtcTools(server, {
 		hfToken: 'hf_writetoken123456',
 		user: { name: 'alice', auth: { type: 'access_token', accessToken: { role: 'write' } } } as never,
+		capabilities: FULL_WRITE_CAPABILITIES,
 		disabledTools: new Set(),
 		logOptions: {},
 	});

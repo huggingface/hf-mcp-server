@@ -1,4 +1,9 @@
-import { ALL_BUILTIN_TOOL_IDS, HF_FS_TOOL_ID, HUB_REPO_DETAILS_TOOL_ID } from '@llmindset/hf-mcp';
+import {
+	ALL_BUILTIN_TOOL_IDS,
+	BUILTIN_TOOL_REQUIREMENTS,
+	type BuiltinToolId,
+	type CapabilityRequirement,
+} from '@llmindset/hf-mcp';
 
 // Define the settings types
 interface SpaceTool {
@@ -22,7 +27,11 @@ export interface AppSettings {
 	spaceTools?: SpaceTool[];
 }
 
-export const ANONYMOUS_BUILTIN_TOOL_IDS = [HUB_REPO_DETAILS_TOOL_ID, HF_FS_TOOL_ID] as const;
+export const ANONYMOUS_BUILTIN_TOOL_IDS: readonly BuiltinToolId[] = (
+	Object.entries(BUILTIN_TOOL_REQUIREMENTS) as [BuiltinToolId, CapabilityRequirement][]
+)
+	.filter(([, requirement]) => requirement === 'anonymous')
+	.map(([toolId]) => toolId);
 
 export const BOUQUET_FALLBACK: AppSettings = {
 	builtInTools: [...ANONYMOUS_BUILTIN_TOOL_IDS],

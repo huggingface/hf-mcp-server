@@ -974,7 +974,7 @@ export function SettingsCopyPage() {
 										<span className="flex-shrink-0 w-10 h-10 rounded-full bg-primary/10 text-primary flex items-center justify-center text-lg font-bold">
 											2
 										</span>
-										<span className="text-lg font-medium text-foreground">Setup &amp; Experimental Features</span>
+										<span className="text-lg font-medium text-foreground">Configure MCP Settings</span>
 									</div>
 
 									<div className="relative">

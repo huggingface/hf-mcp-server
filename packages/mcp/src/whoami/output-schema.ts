@@ -1,4 +1,5 @@
 import { z } from 'zod';
+import { APP_ENTITY_TYPES, NORMALIZED_FINE_GRAINED_ENTITY_TYPES } from './entity-types.js';
 
 const optionalNonEmptyStringSchema = z.string().min(1).optional();
 
@@ -33,19 +34,7 @@ const organizationMembershipSchema = z
 	})
 	.strict();
 
-const fineGrainedEntityTypeSchema = z.enum([
-	'model',
-	'dataset',
-	'space',
-	'bucket',
-	'container',
-	'kernel',
-	'collection',
-	'org',
-	'user',
-	'resource_group',
-	'oauth_app',
-]);
+const fineGrainedEntityTypeSchema = z.enum(NORMALIZED_FINE_GRAINED_ENTITY_TYPES);
 
 const fineGrainedEntitySchema = z
 	.object({
@@ -107,7 +96,7 @@ const oauthCredentialSchema = z
 
 const appEntitySchema = z
 	.object({
-		type: z.enum(['model', 'dataset', 'space', 'bucket', 'container', 'kernel', 'org']).optional(),
+		type: z.enum(APP_ENTITY_TYPES).optional(),
 		name: z.string().min(1),
 	})
 	.strict();

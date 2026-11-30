@@ -6,7 +6,8 @@ import type { AppSettings } from '../shared/settings.js';
 import { logger } from './utils/logger.js';
 import { convertJsonSchemaToZod, registerRemoteTools } from './gradio-endpoint-connector.js';
 import { extractAuthBouquetAndMix } from './utils/auth-utils.js';
-import { parseGradioSpaceIds } from './utils/gradio-utils.js';
+import { explicitGradioSpaces, isGradioDisabled } from './utils/gradio-utils.js';
+import type { AuthCapabilities } from '@llmindset/hf-mcp';
 import { getGradioSpaces } from './utils/gradio-discovery.js';
 import { logToolQuery, type QueryLoggerOptions } from './utils/query-logger.js';
 import { z } from 'zod';
@@ -27,9 +28,9 @@ export function registerProxyToolsFromConfig(
 	server: McpServer,
 	configs: ProxyToolDefinition[],
 	hfToken: string | undefined,
+	capabilities: AuthCapabilities,
 	enabledToolIds?: string[],
-	baseLoggingOptions?: QueryLoggerOptions,
-	isVerified: boolean = Boolean(hfToken)
+	baseLoggingOptions?: QueryLoggerOptions
 ): void {
 	if (configs.length === 0) {
 		return;
@@ -41,7 +42,7 @@ export function registerProxyToolsFromConfig(
 	const registeredResources = new Set<string>();
 
 	const registerProxyTool = (config: ProxyToolDefinition): void => {
-		if ((!hfToken || !isVerified) && config.allowAnonymous !== true) {
+		if (!capabilities.isVerified && config.allowAnonymous !== true) {
 			return;
 		}
 		if (!isProxyToolEnabled(config, enabledSet) || disabledTools.has(config.toolName)) {
@@ -224,13 +225,13 @@ export const createProxyServerFactory = (
 		const result = await originalServerFactory(headers, userSettings, skipGradio, sessionInfo);
 		const { server, enabledToolIds, behaviorFlags, capabilities } = result;
 		const proxyTools = getProxyToolsConfig();
-		const isVerified = capabilities?.isVerified ?? Boolean(hfToken && sessionInfo?.authenticatedUser);
 
 		// Register Streamable HTTP MCP tools regardless of Gradio skipping
 		registerProxyToolsFromConfig(
 			server,
 			proxyTools,
 			hfToken,
+			capabilities,
 			enabledToolIds,
 			{
 				clientSessionId: sessionInfo?.clientSessionId,
@@ -242,8 +243,7 @@ export const createProxyServerFactory = (
 				isAuthenticated: sessionInfo?.isAuthenticated ?? Boolean(hfToken),
 				clientName: sessionInfo?.clientInfo?.name,
 				clientVersion: sessionInfo?.clientInfo?.version,
-			},
-			isVerified
+			}
 		);
 
 		// Skip Gradio endpoint connection for requests that skip Gradio
@@ -255,12 +255,13 @@ export const createProxyServerFactory = (
 		const stripImageContent = noImageFromHeader || behaviorFlags?.stripGradioImages === true;
 
 		// Skip Gradio endpoints if explicitly disabled
-		if (gradio === 'none') {
+		if (isGradioDisabled(gradio)) {
 			logger.debug('Gradio endpoints explicitly disabled via gradio="none"');
 			return result;
 		}
 
 		// Skip Gradio endpoints from settings if bouquet is specified (not "all") and no explicit gradio param
+		// This allows: bouquet=search&gradio=foo/bar
 		if (bouquet && bouquet !== 'all' && !gradio) {
 			logger.debug(
 				{ bouquet },
@@ -278,7 +279,7 @@ export const createProxyServerFactory = (
 		}
 
 		// Collect all space names from explicit ?gradio= param and saved settings
-		const gradioSpaceNames = gradio ? parseGradioSpaceIds(gradio).map((s) => s.name) : [];
+		const gradioSpaceNames = explicitGradioSpaces(headers);
 		const settingsSpaceNames = settingsSpaceTools?.map((s) => s.name) ?? [];
 		const allSpaceNames = [...new Set([...gradioSpaceNames, ...settingsSpaceNames])];
 

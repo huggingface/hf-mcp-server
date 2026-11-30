@@ -15,8 +15,10 @@ import {
 	HF_SANDBOX_FS_TOOL_CONFIG,
 	DYNAMIC_SPACE_TOOL_CONFIG,
 } from './index.js';
+import type { CapabilityRequirement } from './whoami/capabilities.js';
 
 // Extract tool IDs from their configs (single source of truth)
+export const HF_WHOAMI_TOOL_ID = 'hf_whoami' as const;
 /** @deprecated `hub_repo_search` is deprecated in favor of `hf_fs` and `hub_repo_details`. */
 export const REPO_SEARCH_TOOL_ID = REPO_SEARCH_TOOL_CONFIG.name;
 export const CREATE_REPO_TOOL_ID = CREATE_REPO_TOOL_CONFIG.name;
@@ -57,6 +59,23 @@ export const TOOL_ID_GROUPS = {
 
 // TypeScript type for built-in tool IDs
 export type BuiltinToolId = (typeof ALL_BUILTIN_TOOL_IDS)[number];
+
+/**
+ * Capability requirement for each built-in legacy tool ID.
+ * `satisfies Record<BuiltinToolId, CapabilityRequirement>` makes any new
+ * built-in ID a compile error until its capability requirement is declared.
+ */
+export const BUILTIN_TOOL_REQUIREMENTS = {
+	[HUB_REPO_DETAILS_TOOL_ID]: 'anonymous',
+	[HF_FS_TOOL_ID]: 'anonymous',
+	[DYNAMIC_SPACE_TOOL_ID]: 'authenticated',
+	[CREATE_REPO_TOOL_ID]: 'canCreateRepos',
+	[HF_FS_WRITE_TOOL_ID]: 'canWriteFiles',
+	[HF_JOBS_TOOL_ID]: 'canManageJobsAndSandboxes',
+	[HF_SANDBOX_TOOL_ID]: 'canManageJobsAndSandboxes',
+	[HF_SANDBOX_EXEC_TOOL_ID]: 'canManageJobsAndSandboxes',
+	[HF_SANDBOX_FS_TOOL_ID]: 'canManageJobsAndSandboxes',
+} as const satisfies Record<BuiltinToolId, CapabilityRequirement>;
 
 // Type guard function
 export function isValidBuiltinToolId(toolId: string): toolId is BuiltinToolId {

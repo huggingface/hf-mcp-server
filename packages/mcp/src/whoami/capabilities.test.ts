@@ -3,9 +3,12 @@ import {
 	ANONYMOUS_CAPABILITIES,
 	FULL_WRITE_CAPABILITIES,
 	authCapabilitiesFingerprint,
+	hasCapability,
 	resolveAuthCapabilities,
 } from './capabilities.js';
+import { createHfWhoamiOutput } from './normalize.js';
 import { hfWhoamiResponseSchema, type HfWhoamiResponse } from './response-schema.js';
+import { ptcAccessTier } from '../ptc/index.js';
 
 function makeOAuthJwt(scope: string): string {
 	const header = Buffer.from(JSON.stringify({ alg: 'RS256' })).toString('base64url');
@@ -389,6 +392,124 @@ describe('resolveAuthCapabilities', () => {
 				canReadJobs: false,
 				canManageJobsAndSandboxes: false,
 			});
+		});
+
+		it('does not treat bare string entities on app tokens as writable and checks app principal before auth.type', () => {
+			const bareStringApp: HfWhoamiResponse = {
+				id: 'app4',
+				type: 'app',
+				name: 'string-entity-app',
+				scope: { role: 'write', entities: ['alice/unknown-entity'] },
+				auth: { type: 'app_token' },
+			};
+			expect(resolveAuthCapabilities('hf_app', bareStringApp)).toEqual({
+				isAuthenticated: true,
+				isVerified: true,
+				canCreateRepos: false,
+				canWriteFiles: false,
+				canReadJobs: false,
+				canManageJobsAndSandboxes: false,
+			});
+
+			const appWithAccessTokenAuth: HfWhoamiResponse = {
+				id: 'app5',
+				type: 'app',
+				name: 'app-with-access-token-auth',
+				scope: { role: 'read', entities: [{ type: 'org', name: 'acme' }] },
+				auth: {
+					type: 'access_token',
+					accessToken: { displayName: 'legacy', role: 'write', createdAt: '2026-01-01T00:00:00.000Z' },
+				},
+			};
+			expect(resolveAuthCapabilities('hf_app', appWithAccessTokenAuth)).toEqual({
+				isAuthenticated: true,
+				isVerified: true,
+				canCreateRepos: false,
+				canWriteFiles: false,
+				canReadJobs: false,
+				canManageJobsAndSandboxes: false,
+			});
+		});
+	});
+
+	describe('Unknown future Hub entity types (D1 resilience)', () => {
+		it('parses, normalizes, and resolves capabilities when fine-grained or app scopes contain an unknown entity type', () => {
+			const rawFineGrained = {
+				id: 'u-future',
+				type: 'user',
+				name: 'alice',
+				orgs: [],
+				auth: {
+					type: 'access_token',
+					accessToken: {
+						displayName: 'future-fg',
+						role: 'fineGrained',
+						createdAt: '2026-01-01T00:00:00.000Z',
+						fineGrained: {
+							scoped: [
+								{ entity: { _id: 'e1', type: 'future-widget', name: 'w1' }, permissions: ['repo.write'] },
+								{ entity: { _id: 'e2', type: 'model', name: 'alice/m1' }, permissions: ['repo.content.write'] },
+							],
+						},
+					},
+				},
+			};
+			const parsed = hfWhoamiResponseSchema.parse(rawFineGrained);
+			expect(resolveAuthCapabilities('hf_fg', parsed)).toEqual({
+				isAuthenticated: true,
+				isVerified: true,
+				canCreateRepos: false,
+				canWriteFiles: true,
+				canReadJobs: false,
+				canManageJobsAndSandboxes: false,
+			});
+			const normalized = createHfWhoamiOutput(parsed, 'hf_fg', 'guidance');
+			expect(normalized.status).toBe('authenticated');
+			if (normalized.status === 'authenticated' && normalized.credential.type === 'personal_access_token') {
+				expect(normalized.credential.permissions?.scoped).toHaveLength(1);
+				expect(normalized.credential.permissions?.scoped[0]?.entity.type).toBe('model');
+			}
+
+			const rawApp = {
+				id: 'app-future',
+				type: 'app',
+				name: 'future-app',
+				scope: {
+					role: 'write',
+					entities: [
+						{ type: 'future-widget', name: 'alice/w1' },
+						{ type: 'dataset', name: 'alice/ds1' },
+					],
+				},
+				auth: { type: 'app_token' },
+			};
+			const parsedApp = hfWhoamiResponseSchema.parse(rawApp);
+			expect(resolveAuthCapabilities('hf_app', parsedApp)).toEqual({
+				isAuthenticated: true,
+				isVerified: true,
+				canCreateRepos: false,
+				canWriteFiles: true,
+				canReadJobs: false,
+				canManageJobsAndSandboxes: false,
+			});
+			const normalizedApp = createHfWhoamiOutput(parsedApp, 'hf_app', 'guidance');
+			expect(normalizedApp.status).toBe('authenticated');
+			if (normalizedApp.status === 'authenticated' && normalizedApp.credential.type === 'app_token') {
+				expect(normalizedApp.credential.entities).toEqual([{ type: 'dataset', name: 'alice/ds1' }]);
+			}
+		});
+	});
+
+	describe('hasCapability and ptcAccessTier', () => {
+		it('evaluates capability requirements and maps coarse PTC access tiers', () => {
+			expect(hasCapability('anonymous', ANONYMOUS_CAPABILITIES)).toBe(true);
+			expect(hasCapability('authenticated', ANONYMOUS_CAPABILITIES)).toBe(false);
+			expect(hasCapability('verified', ANONYMOUS_CAPABILITIES)).toBe(false);
+			expect(hasCapability('canCreateRepos', FULL_WRITE_CAPABILITIES)).toBe(true);
+
+			expect(ptcAccessTier(ANONYMOUS_CAPABILITIES)).toBe('anonymous');
+			expect(ptcAccessTier(resolveAuthCapabilities('hf_x', undefined))).toBe('authenticated');
+			expect(ptcAccessTier(FULL_WRITE_CAPABILITIES)).toBe('write');
 		});
 	});
 });

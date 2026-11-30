@@ -1,4 +1,5 @@
 import type { z } from 'zod';
+import type { CapabilityRequirement } from '../../whoami/capabilities.js';
 import { normalizePtcArguments, ptcInputIssueMessages } from './arguments.js';
 import { PtcError, toPtcError } from './errors.js';
 
@@ -18,18 +19,7 @@ export const PTC_FAMILIES = [
 ] as const;
 export type PtcFamily = (typeof PTC_FAMILIES)[number];
 
-/**
- * Capability requirement for listing a PTC tool.
- *
- * - `anonymous`: always listed (public/read tools)
- * - `repo_create`: requires repo creation capability (`canCreateRepos`)
- * - `repo_write`: requires repo file write capability (`canWriteFiles`)
- * - `jobs_read`: requires jobs read capability (`canReadJobs`)
- * - `jobs_write`: requires jobs & sandbox management capability (`canManageJobsAndSandboxes`)
- *
- * The Hub still enforces permissions per call.
- */
-export type PtcAccess = 'anonymous' | 'repo_create' | 'repo_write' | 'jobs_read' | 'jobs_write';
+// Capability requirements for PTC tools use CapabilityRequirement directly from whoami/capabilities.ts.
 
 /** Summary access tier used for aggregate PTC request metrics. */
 export type PtcAccessTier = 'anonymous' | 'authenticated' | 'write';
@@ -83,7 +73,7 @@ export interface PtcToolSpec<I extends z.ZodObject, O extends z.ZodObject> {
 	description: string;
 	input: I;
 	output: O;
-	access: PtcAccess;
+	access: CapabilityRequirement;
 	annotations: PtcAnnotations;
 	run(input: z.output<I>, ctx: PtcContext): Promise<z.input<O> | PtcResult<z.input<O>>>;
 }
@@ -96,7 +86,7 @@ export interface PtcTool {
 	readonly description: string;
 	readonly input: z.ZodObject;
 	readonly output: z.ZodObject;
-	readonly access: PtcAccess;
+	readonly access: CapabilityRequirement;
 	readonly annotations: PtcAnnotations;
 	run(input: unknown, ctx: PtcContext): Promise<unknown>;
 }

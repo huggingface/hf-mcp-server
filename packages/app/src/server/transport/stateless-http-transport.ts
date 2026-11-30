@@ -1,4 +1,4 @@
-import { authCapabilitiesFingerprint, resolveAuthCapabilities } from '@llmindset/hf-mcp';
+import { authCapabilitiesFingerprint, type AuthCapabilities } from '@llmindset/hf-mcp';
 import { isPtcProfile, validatePtcMix } from '../ptc/profile.js';
 import { eventsLiveMetrics } from '../utils/events-live-metrics.js';
 import { skillsLiveMetrics, isSkillDocumentUri } from '../utils/skills-live-metrics.js';
@@ -254,6 +254,7 @@ interface ModernRequestData {
 	requestId: string;
 	isAuthenticated: boolean;
 	authenticatedUser?: ServerRequestContext['authenticatedUser'];
+	capabilities: AuthCapabilities;
 	useFullServer: boolean;
 	skipGradio: boolean;
 	/** Ineligible discovery keeps the cheap fallback selection (no tags advertised). */
@@ -940,6 +941,8 @@ export class StatelessHttpTransport extends BaseTransport {
 						isAuthenticated: requestData.isAuthenticated,
 						clientInfo: requestData.clientInfo,
 						authenticatedUser: requestData.authenticatedUser,
+						capabilities: requestData.capabilities,
+						discoveryOnly: requestData.discoveryOnly,
 						protocolEra: 'modern',
 						protocolVersion: requestData.protocolVersion,
 						clientCapabilities: requestData.clientCapabilities,
@@ -1060,17 +1063,14 @@ export class StatelessHttpTransport extends BaseTransport {
 		requestBody: unknown,
 		context: {
 			userName?: string;
-			authenticatedUser?: ServerRequestContext['authenticatedUser'];
+			capabilities: AuthCapabilities;
 			clientName?: string;
 			protocolVersion?: string;
 		}
 	): { policy?: DefinitionTagsPolicy; checkedCall: boolean; stale?: StaleTags } {
 		const base = definitionTagsPolicy(headers);
 		if (!base) return { checkedCall: false };
-		const { hfToken } = extractAuthBouquetAndMix(headers);
-		const capabilityFingerprint = authCapabilitiesFingerprint(
-			resolveAuthCapabilities(hfToken, context.authenticatedUser)
-		);
+		const capabilityFingerprint = authCapabilitiesFingerprint(context.capabilities);
 		const memoKey = definitionTagsMemoKey({
 			headers,
 			salt: base.salt,
@@ -1209,7 +1209,7 @@ export class StatelessHttpTransport extends BaseTransport {
 			stale: staleTags,
 		} = this.resolveDefinitionTags(headers, requestBody, {
 			userName: authResult.authenticatedUser?.name,
-			authenticatedUser: authResult.authenticatedUser,
+			capabilities: authResult.capabilities,
 			clientName: clientInfo?.name,
 			protocolVersion,
 		});
@@ -1270,6 +1270,7 @@ export class StatelessHttpTransport extends BaseTransport {
 			requestId,
 			isAuthenticated: authResult.userIdentified,
 			authenticatedUser: authResult.authenticatedUser,
+			capabilities: authResult.capabilities,
 			useFullServer,
 			skipGradio,
 			discoveryOnly,
@@ -1524,7 +1525,7 @@ export class StatelessHttpTransport extends BaseTransport {
 			stale: staleTags,
 		} = this.resolveDefinitionTags(headers, requestBody, {
 			userName: authResult.authenticatedUser?.name,
-			authenticatedUser: authResult.authenticatedUser,
+			capabilities: authResult.capabilities,
 			clientName: protocolClientInfo?.name,
 			protocolVersion,
 		});
@@ -1781,6 +1782,7 @@ export class StatelessHttpTransport extends BaseTransport {
 					isAuthenticated: analyticsSession?.isAuthenticated ?? isAuthenticated,
 					clientInfo,
 					authenticatedUser: authResult.authenticatedUser,
+					capabilities: authResult.capabilities,
 					definitionTags,
 				};
 				const result = await this.serverFactory(factoryHeaders, directToolSettings, skipGradio, sessionInfoForLogging);

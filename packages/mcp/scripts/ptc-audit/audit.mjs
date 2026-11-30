@@ -366,7 +366,9 @@ export function checkPointers(tools) {
 	const out = [];
 	const byName = new Map(tools.map((t) => [t.name, t]));
 	const accessImplies = (source, target) =>
-		target === 'anonymous' || source === target || (source === 'jobs_write' && target === 'jobs_read');
+		target === 'anonymous' ||
+		source === target ||
+		(source === 'canManageJobsAndSandboxes' && target === 'canReadJobs');
 	const texts = [];
 	for (const tool of tools) {
 		texts.push({ tool, where: 'description', text: tool.description });

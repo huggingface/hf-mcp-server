@@ -1,5 +1,6 @@
 import { getGrantedOAuthScopes } from './oauth-scopes.js';
 import type { HfWhoamiResponse } from './response-schema.js';
+import type { AppEntityType, RawFineGrainedEntityType } from './entity-types.js';
 
 /**
  * Resolved Hugging Face authorization capabilities for the current request.
@@ -15,6 +16,40 @@ export interface AuthCapabilities {
 	readonly canReadJobs: boolean;
 	readonly canManageJobsAndSandboxes: boolean;
 }
+
+export type CapabilityRequirement =
+	| 'anonymous'
+	| 'authenticated'
+	| 'verified'
+	| 'canCreateRepos'
+	| 'canWriteFiles'
+	| 'canReadJobs'
+	| 'canManageJobsAndSandboxes';
+
+export function hasCapability(requirement: CapabilityRequirement, capabilities: AuthCapabilities): boolean {
+	switch (requirement) {
+		case 'anonymous':
+			return true;
+		case 'authenticated':
+			return capabilities.isAuthenticated;
+		case 'verified':
+			return capabilities.isVerified;
+		default:
+			return capabilities[requirement];
+	}
+}
+
+type Grants = Partial<Omit<AuthCapabilities, 'isAuthenticated' | 'isVerified'>>;
+
+const verified = (grants: Grants = {}): AuthCapabilities => ({
+	isAuthenticated: true,
+	isVerified: true,
+	canCreateRepos: false,
+	canWriteFiles: false,
+	canReadJobs: false,
+	canManageJobsAndSandboxes: false,
+	...grants,
+});
 
 export const ANONYMOUS_CAPABILITIES: AuthCapabilities = Object.freeze({
 	isAuthenticated: false,
@@ -34,44 +69,101 @@ const UNVERIFIED_AUTHENTICATED_CAPABILITIES: AuthCapabilities = Object.freeze({
 	canManageJobsAndSandboxes: false,
 });
 
-const READ_ONLY_AUTHENTICATED_CAPABILITIES: AuthCapabilities = Object.freeze({
-	isAuthenticated: true,
-	isVerified: true,
-	canCreateRepos: false,
-	canWriteFiles: false,
-	canReadJobs: false,
-	canManageJobsAndSandboxes: false,
-});
+export const FULL_WRITE_CAPABILITIES: AuthCapabilities = Object.freeze(
+	verified({
+		canCreateRepos: true,
+		canWriteFiles: true,
+		canReadJobs: true,
+		canManageJobsAndSandboxes: true,
+	})
+);
 
-const CLASSIC_READ_PAT_CAPABILITIES: AuthCapabilities = Object.freeze({
-	isAuthenticated: true,
-	isVerified: true,
-	canCreateRepos: false,
-	canWriteFiles: false,
-	canReadJobs: true,
-	canManageJobsAndSandboxes: false,
-});
+const NAMESPACE_ENTITY_TYPES: ReadonlySet<string> = new Set<RawFineGrainedEntityType>(['user', 'org']);
+const WRITABLE_REPO_ENTITY_TYPES: ReadonlySet<string> = new Set<RawFineGrainedEntityType>([
+	'user',
+	'org',
+	'resource-group',
+	'model',
+	'dataset',
+	'space',
+	'bucket',
+]);
+const APP_WRITABLE_ENTITY_TYPES: ReadonlySet<string> = new Set<AppEntityType>([
+	'org',
+	'model',
+	'dataset',
+	'space',
+	'bucket',
+]);
+const CREATE_PERMS = ['repo.write', 'repo.contribute.write'] as const;
+const WRITE_PERMS = ['repo.content.write', ...CREATE_PERMS] as const;
 
-export const FULL_WRITE_CAPABILITIES: AuthCapabilities = Object.freeze({
-	isAuthenticated: true,
-	isVerified: true,
-	canCreateRepos: true,
-	canWriteFiles: true,
-	canReadJobs: true,
-	canManageJobsAndSandboxes: true,
-});
+type AccessToken = HfWhoamiResponse['auth']['accessToken'];
+type FineGrained = NonNullable<AccessToken>['fineGrained'];
+type AppScope = Extract<HfWhoamiResponse, { type: 'app' }>['scope'];
 
-const CREATION_ENTITY_TYPES = new Set(['user', 'org']);
-const WRITABLE_REPO_ENTITY_TYPES = new Set(['user', 'org', 'resource-group', 'model', 'dataset', 'space', 'bucket']);
+const hasAny = (held: readonly string[], wanted: readonly string[]): boolean => wanted.some((p) => held.includes(p));
+
+function fineGrainedCapabilities(fineGrained: FineGrained): AuthCapabilities {
+	const scoped = fineGrained?.scoped ?? [];
+	const namespaces = scoped.filter((grant) => NAMESPACE_ENTITY_TYPES.has(grant.entity.type));
+	const jobPerms = [...(fineGrained?.global ?? []), ...namespaces.flatMap((grant) => grant.permissions)];
+	const canManageJobsAndSandboxes = jobPerms.includes('job.write');
+	return verified({
+		canCreateRepos: namespaces.some((grant) => hasAny(grant.permissions, CREATE_PERMS)),
+		canWriteFiles: scoped.some(
+			(grant) => WRITABLE_REPO_ENTITY_TYPES.has(grant.entity.type) && hasAny(grant.permissions, WRITE_PERMS)
+		),
+		canReadJobs: canManageJobsAndSandboxes || jobPerms.includes('job.read'),
+		canManageJobsAndSandboxes,
+	});
+}
+
+function accessTokenCapabilities(accessToken: AccessToken): AuthCapabilities {
+	switch (accessToken?.role) {
+		case 'write':
+			return FULL_WRITE_CAPABILITIES;
+		case 'read':
+			return verified({ canReadJobs: true });
+		case 'fineGrained':
+			return fineGrainedCapabilities(accessToken.fineGrained);
+		default:
+			return verified();
+	}
+}
+
+function oauthCapabilities(hfToken: string): AuthCapabilities {
+	const scopes = new Set(getGrantedOAuthScopes(hfToken).scopes);
+	const canCreateRepos = scopes.has('contribute-repos') || scopes.has('manage-repos');
+	const jobs = scopes.has('jobs');
+	return verified({
+		canCreateRepos,
+		canWriteFiles: canCreateRepos || scopes.has('write-repos'),
+		canReadJobs: jobs,
+		canManageJobsAndSandboxes: jobs,
+	});
+}
+
+function appCapabilities(scope: AppScope): AuthCapabilities {
+	if (scope?.role !== 'write') {
+		return verified();
+	}
+	const entities = scope.entities ?? [];
+	return verified({
+		canCreateRepos: entities.some((entity) => typeof entity === 'object' && entity.type === 'org'),
+		canWriteFiles: entities.some((entity) => typeof entity === 'object' && APP_WRITABLE_ENTITY_TYPES.has(entity.type)),
+	});
+}
 
 /**
  * Resolve tool capabilities from the supplied bearer token and Hub `/api/whoami-v2`
  * response across all supported authentication modes:
  * - Anonymous (`!hfToken`)
  * - Unverified fail-open (`hfToken` present, `whoami-v2` unavailable)
+ * - App tokens (`type === 'app'`)
  * - Personal Access Token (`access_token`: `read`, `write`, `fineGrained`)
  * - OAuth access token (`oauth`: JWT `scope` claim)
- * - App tokens (`type === 'app'`) and other credentials
+ * - Other credentials (conservative read-only)
  */
 export function resolveAuthCapabilities(
 	hfToken: string | undefined,
@@ -80,121 +172,27 @@ export function resolveAuthCapabilities(
 	if (!hfToken) {
 		return ANONYMOUS_CAPABILITIES;
 	}
-
 	if (!userDetails) {
 		return UNVERIFIED_AUTHENTICATED_CAPABILITIES;
 	}
-
-	const authType = userDetails.auth.type;
-
-	if (authType === 'access_token') {
-		const accessToken = userDetails.auth.accessToken;
-		const role = accessToken?.role;
-		if (role === 'write') {
-			return FULL_WRITE_CAPABILITIES;
-		}
-		if (role === 'read') {
-			return CLASSIC_READ_PAT_CAPABILITIES;
-		}
-		if (role === 'fineGrained') {
-			const globalPerms = new Set<string>(accessToken?.fineGrained?.global ?? []);
-			const scoped = accessToken?.fineGrained?.scoped ?? [];
-
-			let canCreateRepos = false;
-			let canWriteFiles = false;
-			let canManageJobsAndSandboxes = globalPerms.has('job.write');
-			let canReadJobs = canManageJobsAndSandboxes || globalPerms.has('job.read');
-
-			for (const grant of scoped) {
-				const entityType = grant.entity.type;
-				const perms = grant.permissions;
-				const isNamespace = CREATION_ENTITY_TYPES.has(entityType);
-
-				if (isNamespace) {
-					if (perms.includes('repo.write') || perms.includes('repo.contribute.write')) {
-						canCreateRepos = true;
-					}
-					if (perms.includes('job.write')) {
-						canManageJobsAndSandboxes = true;
-						canReadJobs = true;
-					} else if (perms.includes('job.read')) {
-						canReadJobs = true;
-					}
-				}
-
-				if (
-					WRITABLE_REPO_ENTITY_TYPES.has(entityType) &&
-					(perms.includes('repo.content.write') ||
-						perms.includes('repo.write') ||
-						perms.includes('repo.contribute.write'))
-				) {
-					canWriteFiles = true;
-				}
-			}
-
-			return {
-				isAuthenticated: true,
-				isVerified: true,
-				canCreateRepos,
-				canWriteFiles,
-				canReadJobs,
-				canManageJobsAndSandboxes,
-			};
-		}
-		return READ_ONLY_AUTHENTICATED_CAPABILITIES;
-	}
-
-	if (authType === 'oauth') {
-		const granted = getGrantedOAuthScopes(hfToken);
-		if (granted.status !== 'available' || !granted.scopes) {
-			return READ_ONLY_AUTHENTICATED_CAPABILITIES;
-		}
-		const scopes = new Set(granted.scopes);
-		const canCreateRepos = scopes.has('contribute-repos') || scopes.has('manage-repos');
-		const canWriteFiles = scopes.has('write-repos') || scopes.has('contribute-repos') || scopes.has('manage-repos');
-		const hasJobsScope = scopes.has('jobs');
-		return {
-			isAuthenticated: true,
-			isVerified: true,
-			canCreateRepos,
-			canWriteFiles,
-			canReadJobs: hasJobsScope,
-			canManageJobsAndSandboxes: hasJobsScope,
-		};
-	}
-
 	if (userDetails.type === 'app') {
-		if (userDetails.scope?.role === 'write') {
-			const entities = userDetails.scope.entities ?? [];
-			const hasOrgEntity = entities.some((entity) => typeof entity === 'object' && entity.type === 'org');
-			const hasWritableEntity = entities.some(
-				(entity) => typeof entity === 'string' || WRITABLE_REPO_ENTITY_TYPES.has(entity.type)
-			);
-			return {
-				isAuthenticated: true,
-				isVerified: true,
-				canCreateRepos: hasOrgEntity,
-				canWriteFiles: hasWritableEntity,
-				canReadJobs: false,
-				canManageJobsAndSandboxes: false,
-			};
-		}
-		return READ_ONLY_AUTHENTICATED_CAPABILITIES;
+		return appCapabilities(userDetails.scope);
 	}
-
-	return READ_ONLY_AUTHENTICATED_CAPABILITIES;
+	switch (userDetails.auth.type) {
+		case 'access_token':
+			return accessTokenCapabilities(userDetails.auth.accessToken);
+		case 'oauth':
+			return oauthCapabilities(hfToken);
+		default:
+			return verified();
+	}
 }
+
+const CAPABILITY_KEYS = Object.keys(ANONYMOUS_CAPABILITIES) as (keyof AuthCapabilities)[];
 
 /**
  * Compact deterministic fingerprint of resolved capabilities for cache / memo keys.
  */
 export function authCapabilitiesFingerprint(capabilities: AuthCapabilities): string {
-	return [
-		capabilities.isAuthenticated ? '1' : '0',
-		capabilities.isVerified ? '1' : '0',
-		capabilities.canCreateRepos ? '1' : '0',
-		capabilities.canWriteFiles ? '1' : '0',
-		capabilities.canReadJobs ? '1' : '0',
-		capabilities.canManageJobsAndSandboxes ? '1' : '0',
-	].join('');
+	return CAPABILITY_KEYS.map((key) => (capabilities[key] ? '1' : '0')).join('');
 }

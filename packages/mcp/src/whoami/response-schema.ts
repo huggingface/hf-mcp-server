@@ -20,20 +20,6 @@ const organizationSchema = z.looseObject({
 	resourceGroups: z.array(resourceGroupSchema).optional(),
 });
 
-const fineGrainedEntityTypeSchema = z.enum([
-	'model',
-	'dataset',
-	'space',
-	'bucket',
-	'container',
-	'kernel',
-	'collection',
-	'org',
-	'user',
-	'resource-group',
-	'oauth-app',
-]);
-
 const fineGrainedPatternSchema = z.looseObject({
 	resourceType: z.literal('inference-endpoint'),
 	wildcardPatterns: z.array(nonEmptyStringSchema).min(1),
@@ -42,7 +28,8 @@ const fineGrainedPatternSchema = z.looseObject({
 const fineGrainedScopeSchema = z.looseObject({
 	entity: z.looseObject({
 		_id: nonEmptyStringSchema,
-		type: fineGrainedEntityTypeSchema,
+		// Deliberately open so future Hub entity types never fail whoami-v2 parsing.
+		type: nonEmptyStringSchema,
 		name: nonEmptyStringSchema.optional(),
 	}),
 	permissions: z.array(nonEmptyStringSchema),
@@ -70,7 +57,8 @@ const authenticationSchema = z.looseObject({
 });
 
 const appScopeEntitySchema = z.looseObject({
-	type: z.enum(['model', 'dataset', 'space', 'bucket', 'container', 'kernel', 'org']),
+	// Deliberately open so future Hub entity types never fail whoami-v2 parsing.
+	type: nonEmptyStringSchema,
 	name: nonEmptyStringSchema,
 });
 

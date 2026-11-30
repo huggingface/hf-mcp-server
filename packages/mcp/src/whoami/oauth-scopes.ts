@@ -32,9 +32,10 @@ function uniqueNonEmptyStrings(value: unknown): string[] | null {
 /**
  * Reads the granted scope claim from an HF OAuth access token.
  *
- * Authentication is still performed by the Hub `whoami-v2` call. This
- * routine only reads an already-authenticated token's signed payload for
- * display; it never treats local JWT decoding as proof of authentication.
+ * Authentication is still performed by the Hub `whoami-v2` call. Once a token
+ * is verified as OAuth by `whoami-v2`, this routine reads its JWT `scope`
+ * claim for `hf_whoami` display and capability-based tool gating; it never
+ * treats local JWT decoding as proof of authentication.
  */
 export function getGrantedOAuthScopes(token: string | undefined): GrantedOAuthScopes {
 	if (!token?.startsWith(HF_OAUTH_ACCESS_TOKEN_PREFIX)) {

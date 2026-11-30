@@ -35,9 +35,10 @@ Plan, parity matrix and tool-search evidence: maintained in the companion `hf-mc
   given or tool-defined name and skipping names two arguments could claim; they report unknown/missing arguments with
   the valid names and the field doc. It also lists the input schema without
   `$schema` and zod's ±(2^53−1) integer bounds. Input field docs are capped at 80 chars (`registry.test.ts`).
-- **Access** (listing is filtered on resolved `AuthCapabilities` only):
-  `anonymous` (public reads, and hf_whoami, which reports signed out), `jobs_read` (job listing/inspect/logs),
-  `repo_create` (`hf_repo_create`), `repo_write` (`hf_repo_write_files`), and `jobs_write` (job mutations and sandboxes).
+- **Access** (listing is filtered on resolved `AuthCapabilities` via `CapabilityRequirement`):
+  `anonymous` (public reads, and hf_whoami, which reports signed out), `canReadJobs` (job listing/inspect/logs),
+  `canCreateRepos` (`hf_repo_create`), `canWriteFiles` (`hf_repo_write_files`), and `canManageJobsAndSandboxes`
+  (job mutations and sandboxes).
 - **Annotations**: `READ_ONLY`, `MUTATING` or `DESTRUCTIVE` from `core/tool.ts`. Never mix
   destructive and benign actions in one tool. A tool that can start paid compute (job run/schedule,
   `hf_job_update` run_now, sandboxes) or delete/overwrite data is `DESTRUCTIVE`, so clients confirm

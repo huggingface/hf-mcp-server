@@ -23,7 +23,7 @@ describe('PTC registry', () => {
 	});
 
 	it('never mixes read-only with destructive annotations, and gates mutating tools on write capabilities', () => {
-		const writeAccesses = new Set(['repo_create', 'repo_write', 'jobs_write']);
+		const writeAccesses = new Set(['canCreateRepos', 'canWriteFiles', 'canManageJobsAndSandboxes']);
 		for (const tool of PTC_TOOLS) {
 			expect(tool.annotations.readOnlyHint && tool.annotations.destructiveHint, tool.name).toBe(false);
 			if (!tool.annotations.readOnlyHint && tool.name !== 'hf_space_invoke')

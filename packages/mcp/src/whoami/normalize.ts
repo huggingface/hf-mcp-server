@@ -6,6 +6,12 @@ import {
 } from './output-schema.js';
 import type { HfWhoamiResponse } from './response-schema.js';
 import { getGrantedOAuthScopes } from './oauth-scopes.js';
+import {
+	APP_ENTITY_TYPES,
+	RAW_FINE_GRAINED_ENTITY_TYPES,
+	type AppEntityType,
+	type RawFineGrainedEntityType,
+} from './entity-types.js';
 
 type PersonalAccessTokenCredential = Extract<HfWhoamiCredential, { type: 'personal_access_token' }>;
 type FineGrainedPermissions = NonNullable<PersonalAccessTokenCredential['permissions']>;
@@ -15,34 +21,8 @@ type AppEntity = AppTokenCredential['entities'][number];
 export const AUTHENTICATION_UNVERIFIED_GUIDANCE =
 	'A Hugging Face credential was supplied, but its status could not be verified. Retry shortly.';
 
-const FINE_GRAINED_ENTITY_TYPES = new Set([
-	'model',
-	'dataset',
-	'space',
-	'bucket',
-	'container',
-	'kernel',
-	'collection',
-	'org',
-	'user',
-	'resource-group',
-	'oauth-app',
-]);
-const APP_ENTITY_TYPES = new Set(['model', 'dataset', 'space', 'bucket', 'container', 'kernel', 'org']);
-
-type RawFineGrainedEntityType =
-	| 'model'
-	| 'dataset'
-	| 'space'
-	| 'bucket'
-	| 'container'
-	| 'kernel'
-	| 'collection'
-	| 'org'
-	| 'user'
-	| 'resource-group'
-	| 'oauth-app';
-type AppEntityType = NonNullable<AppEntity['type']>;
+const FINE_GRAINED_ENTITY_TYPE_SET: ReadonlySet<string> = new Set(RAW_FINE_GRAINED_ENTITY_TYPES);
+const APP_ENTITY_TYPE_SET: ReadonlySet<string> = new Set(APP_ENTITY_TYPES);
 
 function asRecord(value: unknown): Record<string, unknown> | undefined {
 	return typeof value === 'object' && value !== null ? (value as Record<string, unknown>) : undefined;
@@ -66,7 +46,7 @@ function stringArray(value: unknown): string[] | undefined {
 }
 
 function isRawFineGrainedEntityType(value: string | undefined): value is RawFineGrainedEntityType {
-	return value !== undefined && FINE_GRAINED_ENTITY_TYPES.has(value);
+	return value !== undefined && FINE_GRAINED_ENTITY_TYPE_SET.has(value);
 }
 
 function normalizeFineGrainedEntityType(
@@ -83,7 +63,7 @@ function normalizeFineGrainedEntityType(
 }
 
 function isAppEntityType(value: string | undefined): value is AppEntityType {
-	return value !== undefined && APP_ENTITY_TYPES.has(value);
+	return value !== undefined && APP_ENTITY_TYPE_SET.has(value);
 }
 
 function organizationFromWhoami(value: unknown): HfWhoamiOrganizationMembership | undefined {
