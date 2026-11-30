@@ -77,7 +77,7 @@ export class Application {
 		const originalServerFactory = createServerFactory(this.apiClient);
 
 		// This adds the Gradio endpoints to the original MCP Server.
-		this.serverFactory = createProxyServerFactory(this.apiClient, originalServerFactory);
+		this.serverFactory = createProxyServerFactory(originalServerFactory);
 
 		// Get Express app instance
 		this.appInstance = this.webServerInstance.getApp();

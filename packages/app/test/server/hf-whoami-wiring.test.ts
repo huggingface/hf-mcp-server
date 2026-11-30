@@ -54,7 +54,7 @@ describe('hf_whoami MCP wiring', () => {
 		} satisfies HfWhoamiResponse;
 		const apiClient = new McpApiClient({ type: 'static' }, transportInfo);
 		const factory = createServerFactory(apiClient);
-		const { server } = await factory({ authorization: `Bearer ${token}` }, { builtInTools: [], spaceTools: [] }, true, {
+		const { server } = await factory({ authorization: `Bearer ${token}` }, { builtInTools: [] }, true, {
 			authenticatedUser,
 		});
 		const client = new Client({ name: 'hf-whoami-test', version: '1.0.0' });
@@ -147,7 +147,7 @@ describe('hf_whoami MCP wiring', () => {
 		const factory = createServerFactory(apiClient);
 		const { server } = await factory(
 			{ authorization: 'Bearer hf_unverified-token' },
-			{ builtInTools: [], spaceTools: [] },
+			{ builtInTools: [] },
 			true,
 			{}
 		);

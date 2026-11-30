@@ -34,7 +34,7 @@ describe('McpApiClient fallback settings', () => {
 
 		expect(settings.builtInTools).toEqual([...ANONYMOUS_BUILTIN_TOOL_IDS]);
 		expect(settings.builtInTools).toContain(HF_FS_TOOL_ID);
-		expect(settings.spaceTools).toEqual([]);
+		expect('spaceTools' in settings).toBe(false);
 	});
 
 	it('ignores unrecognized experimental flags, legacy builtInTools, and legacy spaceTools', async () => {
@@ -59,6 +59,6 @@ describe('McpApiClient fallback settings', () => {
 		const settings = await client.getSettings();
 		expect(settings.experimental).toEqual([]);
 		expect(settings.builtInTools).toEqual([...DEFAULT_SETTINGS.builtInTools]);
-		expect(settings.spaceTools).toEqual([]);
+		expect('spaceTools' in settings).toBe(false);
 	});
 });

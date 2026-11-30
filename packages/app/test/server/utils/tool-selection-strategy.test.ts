@@ -131,7 +131,6 @@ describe('BOUQUETS configuration', () => {
 		expect(bouquet).toBeDefined();
 		if (bouquet) {
 			expect(bouquet.builtInTools).toEqual(TOOL_ID_GROUPS.hf_api);
-			expect(bouquet.spaceTools).toEqual([]);
 		}
 	});
 
@@ -140,7 +139,6 @@ describe('BOUQUETS configuration', () => {
 		expect(bouquet).toBeDefined();
 		if (bouquet) {
 			expect(bouquet.builtInTools).toEqual(TOOL_ID_GROUPS.spaces);
-			expect(bouquet.spaceTools).toEqual([]);
 		}
 	});
 
@@ -149,7 +147,6 @@ describe('BOUQUETS configuration', () => {
 		expect(bouquet).toBeDefined();
 		if (bouquet) {
 			expect(bouquet.builtInTools).toEqual(TOOL_ID_GROUPS.search);
-			expect(bouquet.spaceTools).toEqual([]);
 		}
 	});
 
@@ -158,7 +155,6 @@ describe('BOUQUETS configuration', () => {
 		expect(bouquet).toBeDefined();
 		if (bouquet) {
 			expect(bouquet.builtInTools).toEqual(ALL_BUILTIN_TOOL_IDS);
-			expect(bouquet.spaceTools).toEqual([]);
 			expect(bouquet.builtInTools).toContain(HF_SANDBOX_TOOL_ID);
 			expect(bouquet.builtInTools).toContain(HF_SANDBOX_EXEC_TOOL_ID);
 			expect(bouquet.builtInTools).not.toContain(REPO_SEARCH_TOOL_ID);
@@ -170,7 +166,6 @@ describe('BOUQUETS configuration', () => {
 		expect(bouquet).toBeDefined();
 		if (bouquet) {
 			expect(bouquet.builtInTools).toEqual([...TOOL_ID_GROUPS.sandbox]);
-			expect(bouquet.spaceTools).toEqual([]);
 		}
 	});
 
@@ -179,7 +174,6 @@ describe('BOUQUETS configuration', () => {
 		expect(bouquet).toBeDefined();
 		if (bouquet) {
 			expect(bouquet.builtInTools).toEqual([HF_FS_TOOL_ID]);
-			expect(bouquet.spaceTools).toEqual([]);
 		}
 	});
 
@@ -193,14 +187,12 @@ describe('BOUQUETS configuration', () => {
 				CREATE_REPO_TOOL_ID,
 				HUB_REPO_DETAILS_TOOL_ID,
 			]);
-			expect(bouquet.spaceTools).toEqual([]);
 		}
 	});
 
 	it('should expose the research toolkit plus jobs through intern bouquet', () => {
 		expect(BOUQUETS.intern).toEqual({
 			builtInTools: [...BOUQUETS.research!.builtInTools, HF_JOBS_TOOL_ID],
-			spaceTools: [],
 		});
 		expect(BOUQUETS.research!.builtInTools).not.toContain(HF_JOBS_TOOL_ID);
 	});
@@ -217,7 +209,6 @@ describe('BOUQUETS configuration', () => {
 				HF_JOBS_TOOL_ID,
 				...TOOL_ID_GROUPS.sandbox,
 			]);
-			expect(bouquet.spaceTools).toEqual([]);
 		}
 	});
 });
@@ -411,7 +402,6 @@ describe('ToolSelectionStrategy', () => {
 		it('should prefer bouquet over mix when both are present', async () => {
 			const userSettings: AppSettings = {
 				builtInTools: ['hf_semantic_search'],
-				spaceTools: [],
 			};
 
 			const context: ToolSelectionContext = {
@@ -436,7 +426,6 @@ describe('ToolSelectionStrategy', () => {
 		it('should mix hf_api tools with user settings', async () => {
 			const userSettings: AppSettings = {
 				builtInTools: [HF_JOBS_TOOL_ID, DYNAMIC_SPACE_TOOL_ID],
-				spaceTools: [],
 			};
 
 			const context: ToolSelectionContext = {
@@ -463,7 +452,6 @@ describe('ToolSelectionStrategy', () => {
 		it('should mix sandbox tool with user settings', async () => {
 			const userSettings: AppSettings = {
 				builtInTools: [HUB_REPO_DETAILS_TOOL_ID],
-				spaceTools: [],
 			};
 
 			const context: ToolSelectionContext = {
@@ -488,7 +476,6 @@ describe('ToolSelectionStrategy', () => {
 		it('should mix search tools with user settings', async () => {
 			const userSettings: AppSettings = {
 				builtInTools: [HF_JOBS_TOOL_ID, DYNAMIC_SPACE_TOOL_ID],
-				spaceTools: [],
 			};
 
 			const context: ToolSelectionContext = {
@@ -510,7 +497,6 @@ describe('ToolSelectionStrategy', () => {
 		it('should mix files tool with user settings', async () => {
 			const userSettings: AppSettings = {
 				builtInTools: [HUB_REPO_DETAILS_TOOL_ID],
-				spaceTools: [],
 			};
 
 			const context: ToolSelectionContext = {
@@ -531,7 +517,6 @@ describe('ToolSelectionStrategy', () => {
 		it('should deduplicate tools when mixing', async () => {
 			const userSettings: AppSettings = {
 				builtInTools: [REPO_SEARCH_TOOL_ID, REPO_SEARCH_TOOL_ID],
-				spaceTools: [],
 			};
 
 			const context: ToolSelectionContext = {
@@ -554,7 +539,6 @@ describe('ToolSelectionStrategy', () => {
 		it('should mix multiple bouquets when comma separated', async () => {
 			const userSettings: AppSettings = {
 				builtInTools: [HF_JOBS_TOOL_ID],
-				spaceTools: [],
 			};
 
 			const context: ToolSelectionContext = {
@@ -592,7 +576,6 @@ describe('ToolSelectionStrategy', () => {
 		it('should ignore invalid mix bouquet names', async () => {
 			const userSettings: AppSettings = {
 				builtInTools: [HF_JOBS_TOOL_ID],
-				spaceTools: [],
 			};
 
 			const context: ToolSelectionContext = {
@@ -616,7 +599,6 @@ describe('ToolSelectionStrategy', () => {
 				headers: {},
 				userSettings: {
 					builtInTools: ['create_repo'],
-					spaceTools: [],
 				},
 				hfToken: 'test-token',
 				capabilities: FULL_WRITE_CAPABILITIES,
@@ -631,7 +613,6 @@ describe('ToolSelectionStrategy', () => {
 				headers: {},
 				userSettings: {
 					builtInTools: ['model_search', 'unknown_tool', REPO_SEARCH_TOOL_ID, HUB_REPO_DETAILS_TOOL_ID],
-					spaceTools: [],
 				},
 				hfToken: 'test-token',
 				capabilities: FULL_WRITE_CAPABILITIES,
@@ -643,7 +624,6 @@ describe('ToolSelectionStrategy', () => {
 		it('should restrict anonymous user settings to the anonymous allowlist', async () => {
 			const userSettings: AppSettings = {
 				builtInTools: [CREATE_REPO_TOOL_ID, HUB_REPO_DETAILS_TOOL_ID, HF_SANDBOX_TOOL_ID],
-				spaceTools: [],
 			};
 
 			const context: ToolSelectionContext = {
@@ -660,7 +640,6 @@ describe('ToolSelectionStrategy', () => {
 		it('should auto-enable sandbox exec when sandbox is enabled in user settings', async () => {
 			const userSettings: AppSettings = {
 				builtInTools: [HF_SANDBOX_TOOL_ID],
-				spaceTools: [],
 			};
 
 			const context: ToolSelectionContext = {
@@ -684,7 +663,6 @@ describe('ToolSelectionStrategy', () => {
 		it('should use provided user settings in internal API mode', async () => {
 			const userSettings: AppSettings = {
 				builtInTools: [HUB_REPO_DETAILS_TOOL_ID, HF_JOBS_TOOL_ID],
-				spaceTools: [],
 			};
 
 			const context: ToolSelectionContext = {
@@ -724,7 +702,6 @@ describe('ToolSelectionStrategy', () => {
 
 			const userSettings: AppSettings = {
 				builtInTools: [HF_JOBS_TOOL_ID],
-				spaceTools: [],
 			};
 
 			const context: ToolSelectionContext = {
@@ -762,7 +739,6 @@ describe('ToolSelectionStrategy', () => {
 
 			const userSettings: AppSettings = {
 				builtInTools: ['hf_files'],
-				spaceTools: [],
 			};
 
 			const context: ToolSelectionContext = {
@@ -800,7 +776,6 @@ describe('ToolSelectionStrategy', () => {
 
 			const userSettings: AppSettings = {
 				builtInTools: [HF_SANDBOX_TOOL_ID],
-				spaceTools: [],
 			};
 
 			const context: ToolSelectionContext = {
@@ -885,7 +860,6 @@ describe('ToolSelectionStrategy', () => {
 	describe('Behavior flags', () => {
 		const flaggedSettings: AppSettings = {
 			builtInTools: [HF_FILES_FLAG, GRADIO_IMAGE_FILTER_FLAG],
-			spaceTools: [],
 		};
 
 		it('separates authenticated behavior flags from registered tool IDs', async () => {
@@ -919,7 +893,6 @@ describe('ToolSelectionStrategy', () => {
 		it('should handle empty user settings', async () => {
 			const userSettings: AppSettings = {
 				builtInTools: [],
-				spaceTools: [],
 			};
 
 			const context: ToolSelectionContext = {
@@ -939,7 +912,6 @@ describe('ToolSelectionStrategy', () => {
 		it('should handle mix with empty user settings', async () => {
 			const userSettings: AppSettings = {
 				builtInTools: [],
-				spaceTools: [],
 			};
 
 			const context: ToolSelectionContext = {
@@ -959,7 +931,6 @@ describe('ToolSelectionStrategy', () => {
 		it('should handle all possible tool types in mix', async () => {
 			const userSettings: AppSettings = {
 				builtInTools: [HF_JOBS_TOOL_ID], // Start with one tool
-				spaceTools: [],
 			};
 
 			// Test mixing with each bouquet type
@@ -985,23 +956,9 @@ describe('ToolSelectionStrategy', () => {
 			}
 		});
 
-		it('should preserve gradio endpoints when mixing with all bouquet in internal API mode', async () => {
+		it('should merge user settings with all bouquet in mix mode', async () => {
 			const userSettings: AppSettings = {
 				builtInTools: [HF_JOBS_TOOL_ID], // Start from a minimal per-user configuration
-				spaceTools: [
-					{
-						name: 'My Custom GPT',
-						subdomain: 'user123-my-custom-gpt',
-						_id: 'custom-1',
-						emoji: '🤖',
-					},
-					{
-						name: 'Company Analytics',
-						subdomain: 'corp-analytics-tool',
-						_id: 'custom-2',
-						emoji: '📊',
-					},
-				],
 			};
 
 			const context: ToolSelectionContext = {
@@ -1020,24 +977,7 @@ describe('ToolSelectionStrategy', () => {
 			// Should get user's minimal tools + ALL built-in tools (deduplicated)
 			const expectedBuiltInTools = [...new Set([...userSettings.builtInTools, ...ALL_BUILTIN_TOOL_IDS])];
 			expect(result.enabledToolIds).toEqual(normalizeBuiltInTools(expectedBuiltInTools));
-
-			// Should preserve base settings including gradio endpoints
 			expect(result.baseSettings).toEqual(userSettings);
-			expect(result.baseSettings?.spaceTools).toHaveLength(2);
-			expect(result.baseSettings?.spaceTools).toEqual([
-				{
-					name: 'My Custom GPT',
-					subdomain: 'user123-my-custom-gpt',
-					_id: 'custom-1',
-					emoji: '🤖',
-				},
-				{
-					name: 'Company Analytics',
-					subdomain: 'corp-analytics-tool',
-					_id: 'custom-2',
-					emoji: '📊',
-				},
-			]);
 		});
 	});
 

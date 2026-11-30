@@ -1643,7 +1643,7 @@ describe('StatelessHttpTransport', () => {
 					clientInfo: { name: 'modern-contract-test', version: '1.0.0' },
 					requestId: expect.any(String),
 				});
-				expect(factoryCalls.at(-1)?.settings).toEqual({ builtInTools: ['hf_fs'], spaceTools: [] });
+				expect(factoryCalls.at(-1)?.settings).toEqual({ builtInTools: ['hf_fs'] });
 
 				const metrics = transport.getMetrics();
 				expect(metrics.protocolEras.modern).toBeGreaterThanOrEqual(2);
@@ -1871,12 +1871,7 @@ describe('StatelessHttpTransport', () => {
 				expect(serverFactory.mock.calls.at(-1)?.[0]).not.toHaveProperty('x-mcp-bouquet');
 				expect(serverFactory.mock.calls.at(-1)?.[1]).toEqual({
 					builtInTools: ['hf_fs'],
-					spaceTools: [],
 				});
-
-				expect(serverFactory.mock.calls.slice(1).every((factoryCall) => factoryCall[1]?.spaceTools.length === 0)).toBe(
-					true
-				);
 
 				const deleteResponse = await fetch(`http://127.0.0.1:${address.port}/mcp`, {
 					method: 'DELETE',

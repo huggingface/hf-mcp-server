@@ -36,7 +36,7 @@ function proxyTool(toolName: string, overrides: Partial<ProxyToolDefinition> = {
 }
 
 function settingsFor(...builtInTools: string[]): AppSettings {
-	return { builtInTools, spaceTools: [] };
+	return { builtInTools };
 }
 
 interface SelectionCase {

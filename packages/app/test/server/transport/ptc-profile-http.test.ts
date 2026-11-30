@@ -80,7 +80,7 @@ async function withHttp(
 ): Promise<void> {
 	const api = new McpApiClient({ type: 'external', externalUrl: 'https://settings.example/private' });
 	const settings = vi.spyOn(api, 'getSettings').mockRejectedValue(new Error('No settings request permitted'));
-	const factory = vi.fn(createProxyServerFactory(api, createServerFactory(api)));
+	const factory = vi.fn(createProxyServerFactory(createServerFactory(api)));
 	const app = express();
 	app.use(express.json());
 	const transport = new StatelessHttpTransport(factory, app);

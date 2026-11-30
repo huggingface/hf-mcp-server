@@ -117,7 +117,6 @@ export class McpApiClient {
 					return {
 						builtInTools: [...DEFAULT_SETTINGS.builtInTools, ...experimental],
 						experimental,
-						spaceTools: [],
 					};
 				} catch (error) {
 					logger.warn({ error }, 'Error fetching settings from external API - defaulting to fallback bouquet');

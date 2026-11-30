@@ -1,7 +1,6 @@
 import { isPtcProfile, validatePtcMix } from './ptc/profile.js';
 import type { ServerFactory, ServerFactoryResult, ServerRequestContext } from './transport/base-transport.js';
 import { performance } from 'node:perf_hooks';
-import type { McpApiClient } from './utils/mcp-api-client.js';
 import type { AppSettings } from '../shared/settings.js';
 import { logger } from './utils/logger.js';
 import { convertJsonSchemaToZod, registerRemoteTools } from './gradio-endpoint-connector.js';
@@ -198,10 +197,7 @@ function buildProxyToolSchemaShape(inputSchema?: ProxyToolInputSchema): Record<s
 /**
  * Creates a proxy ServerFactory that adds remote tools to the original server.
  */
-export const createProxyServerFactory = (
-	_sharedApiClient: McpApiClient,
-	originalServerFactory: ServerFactory
-): ServerFactory => {
+export const createProxyServerFactory = (originalServerFactory: ServerFactory): ServerFactory => {
 	return async (
 		headers: Record<string, string> | null,
 		userSettings?: AppSettings,

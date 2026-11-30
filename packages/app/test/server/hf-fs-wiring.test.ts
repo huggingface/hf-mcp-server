@@ -40,7 +40,7 @@ describe('hf_fs MCP wiring', () => {
 
 	it('logs bounded operation errors and aggregate classes for a partial batch', async () => {
 		const apiClient = new McpApiClient({ type: 'static' }, transportInfo);
-		const { server } = await createServerFactory(apiClient)({}, { builtInTools: [], spaceTools: [] }, true, {});
+		const { server } = await createServerFactory(apiClient)({}, { builtInTools: [] }, true, {});
 		const client = new Client({ name: 'hf-fs-wiring-test', version: '1.0.0' });
 		const [clientTransport, serverTransport] = InMemoryTransport.createLinkedPair();
 		await Promise.all([server.connect(serverTransport), client.connect(clientTransport)]);
@@ -82,7 +82,7 @@ describe('hf_fs MCP wiring', () => {
 		vi.mocked(pathsInfo).mockResolvedValueOnce([{ path: 'image.png', type: 'file', size: 3 }]);
 		vi.mocked(downloadFile).mockRejectedValueOnce(new Error('unexpected private provider detail'));
 		const apiClient = new McpApiClient({ type: 'static' }, transportInfo);
-		const { server } = await createServerFactory(apiClient)({}, { builtInTools: [], spaceTools: [] }, true, {});
+		const { server } = await createServerFactory(apiClient)({}, { builtInTools: [] }, true, {});
 		const client = new Client({ name: 'hf-fs-wiring-test', version: '1.0.0' });
 		const [clientTransport, serverTransport] = InMemoryTransport.createLinkedPair();
 		await Promise.all([server.connect(serverTransport), client.connect(clientTransport)]);
@@ -116,7 +116,7 @@ describe('hf_fs MCP wiring', () => {
 	it('returns fixed recovery metadata for deterministic compatibility errors', async () => {
 		const apiClient = new McpApiClient({ type: 'static' }, transportInfo);
 		const factory = createServerFactory(apiClient);
-		const { server } = await factory({}, { builtInTools: [], spaceTools: [] }, true, {});
+		const { server } = await factory({}, { builtInTools: [] }, true, {});
 		const client = new Client({ name: 'hf-fs-wiring-test', version: '1.0.0' });
 		const [clientTransport, serverTransport] = InMemoryTransport.createLinkedPair();
 		await Promise.all([server.connect(serverTransport), client.connect(clientTransport)]);
@@ -246,7 +246,7 @@ describe('hf_fs MCP wiring', () => {
 		vi.mocked(pathsInfo).mockRejectedValueOnce(new Error('EACCES: access to this gated repository is restricted.'));
 		const apiClient = new McpApiClient({ type: 'static' }, transportInfo);
 		const factory = createServerFactory(apiClient);
-		const { server } = await factory({}, { builtInTools: [], spaceTools: [] }, true, {});
+		const { server } = await factory({}, { builtInTools: [] }, true, {});
 		const client = new Client({ name: 'hf-fs-wiring-test', version: '1.0.0' });
 		const [clientTransport, serverTransport] = InMemoryTransport.createLinkedPair();
 		await Promise.all([server.connect(serverTransport), client.connect(clientTransport)]);
@@ -297,7 +297,7 @@ describe('hf_fs MCP wiring', () => {
 		const apiClient = new McpApiClient({ type: 'static' }, transportInfo);
 		const { server } = await createServerFactory(apiClient)(
 			{},
-			{ builtInTools: ['hf_fs', 'NO_GRADIO_IMAGE_CONTENT'], spaceTools: [] },
+			{ builtInTools: ['hf_fs', 'NO_GRADIO_IMAGE_CONTENT'] },
 			true,
 			{}
 		);
@@ -364,7 +364,7 @@ describe('hf_fs MCP wiring', () => {
 		} as unknown as Blob);
 
 		const apiClient = new McpApiClient({ type: 'static' }, transportInfo);
-		const { server } = await createServerFactory(apiClient)({}, { builtInTools: [], spaceTools: [] }, true, {});
+		const { server } = await createServerFactory(apiClient)({}, { builtInTools: [] }, true, {});
 		const client = new Client({ name: 'hf-fs-wiring-test', version: '1.0.0' });
 		const [clientTransport, serverTransport] = InMemoryTransport.createLinkedPair();
 		await Promise.all([server.connect(serverTransport), client.connect(clientTransport)]);
@@ -401,7 +401,7 @@ describe('hf_fs MCP wiring', () => {
 		const apiClient = new McpApiClient({ type: 'static' }, transportInfo);
 		const { server } = await createServerFactory(apiClient)(
 			{ 'x-mcp-no-image-content': ' true ' },
-			{ builtInTools: [], spaceTools: [] },
+			{ builtInTools: [] },
 			true,
 			{}
 		);

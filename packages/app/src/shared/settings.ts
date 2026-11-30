@@ -5,14 +5,6 @@ import {
 	type CapabilityRequirement,
 } from '@llmindset/hf-mcp';
 
-// Define the settings types
-interface SpaceTool {
-	_id: string;
-	name: string;
-	subdomain: string;
-	emoji: string;
-}
-
 /**
  * Recognized experimental feature flags returned by `GET /api/settings/mcp`.
  * Currently empty: `hf_sandbox*` has graduated to standard scope-gated tools.
@@ -24,8 +16,6 @@ export interface AppSettings {
 	builtInTools: string[];
 	/** Optional experimental feature flags returned by `GET /api/settings/mcp`. */
 	experimental?: string[];
-	/** @deprecated Spaces Tools management has been removed from moon-landing. */
-	spaceTools?: SpaceTool[];
 }
 
 export const ANONYMOUS_BUILTIN_TOOL_IDS: readonly BuiltinToolId[] = (
@@ -37,7 +27,6 @@ export const ANONYMOUS_BUILTIN_TOOL_IDS: readonly BuiltinToolId[] = (
 export const BOUQUET_FALLBACK: AppSettings = {
 	builtInTools: [...ANONYMOUS_BUILTIN_TOOL_IDS],
 	experimental: [],
-	spaceTools: [],
 };
 
 /**
@@ -46,5 +35,4 @@ export const BOUQUET_FALLBACK: AppSettings = {
 export const DEFAULT_SETTINGS: AppSettings = {
 	builtInTools: [...ALL_BUILTIN_TOOL_IDS],
 	experimental: [],
-	spaceTools: [],
 };
