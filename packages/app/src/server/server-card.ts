@@ -6,8 +6,23 @@ import { SERVER_VERSION } from './server-build-info.js';
 export const SERVER_CARD_PATH = '/mcp/server-card';
 export const SERVER_CARD_MEDIA_TYPE = 'application/mcp-server-card+json';
 const SERVER_CARD_SCHEMA_URL = 'https://static.modelcontextprotocol.io/schemas/v1/server-card.schema.json';
-export const MCP_SERVER_NAME = 'huggingface.co/mcp';
-const DEFAULT_MCP_REMOTE_URL = 'https://huggingface.co/mcp';
+export const MCP_SERVER_NAME = 'co.huggingface/mcp';
+export const MCP_SERVER_TITLE = 'Hugging Face';
+export const MCP_SERVER_WEBSITE_URL = 'https://huggingface.co/mcp';
+const DEFAULT_MCP_REMOTE_URL = MCP_SERVER_WEBSITE_URL;
+
+export interface ServerCardIcon {
+	src: string;
+	mimeType?: string;
+	sizes?: string[];
+	theme?: 'light' | 'dark';
+}
+
+export const MCP_SERVER_ICONS: readonly ServerCardIcon[] = [
+	{
+		src: 'https://huggingface.co/favicon.ico',
+	},
+];
 
 interface ServerCardRemote {
 	type: 'streamable-http';
@@ -21,6 +36,7 @@ export interface ServerCard {
 	description: string;
 	title?: string;
 	websiteUrl?: string;
+	icons?: ServerCardIcon[];
 	remotes?: ServerCardRemote[];
 }
 
@@ -30,8 +46,9 @@ export function buildServerCard(remoteUrl = DEFAULT_MCP_REMOTE_URL): ServerCard 
 		name: MCP_SERVER_NAME,
 		version: SERVER_VERSION,
 		description: 'Official MCP server for the Hugging Face Hub.',
-		title: 'Hugging Face',
-		websiteUrl: DEFAULT_MCP_REMOTE_URL,
+		title: MCP_SERVER_TITLE,
+		websiteUrl: MCP_SERVER_WEBSITE_URL,
+		icons: MCP_SERVER_ICONS.map((icon) => ({ ...icon })),
 		remotes: [
 			{
 				type: 'streamable-http',

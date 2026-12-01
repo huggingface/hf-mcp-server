@@ -85,7 +85,7 @@ import { recordHfFsLiveMetrics } from './utils/hf-fs-live-metrics.js';
 import { AUTHENTICATION_UNVERIFIED_GUIDANCE, createHfWhoamiOutput, formatHfWhoamiMarkdown } from './utils/hf-whoami.js';
 import { fetchHfWhoami, type HfWhoamiResponse } from './utils/hf-whoami-client.js';
 import { hfWhoamiOutputSchema } from './output-schemas/hf-whoami-output-schema.js';
-import { MCP_SERVER_NAME } from './server-card.js';
+import { MCP_SERVER_ICONS, MCP_SERVER_NAME, MCP_SERVER_TITLE, MCP_SERVER_WEBSITE_URL } from './server-card.js';
 import {
 	definitionTagsCacheHints,
 	definitionTagsEnabled,
@@ -352,13 +352,9 @@ export const createServerFactory = (sharedApiClient: McpApiClient): ServerFactor
 			{
 				name: MCP_SERVER_NAME,
 				version: SERVER_VERSION,
-				title: 'Hugging Face',
-				websiteUrl: 'https://huggingface.co/mcp',
-				icons: [
-					{
-						src: 'https://huggingface.co/favicon.ico',
-					},
-				],
+				title: MCP_SERVER_TITLE,
+				websiteUrl: MCP_SERVER_WEBSITE_URL,
+				icons: MCP_SERVER_ICONS.map((icon) => ({ ...icon })),
 			},
 			{
 				instructions,

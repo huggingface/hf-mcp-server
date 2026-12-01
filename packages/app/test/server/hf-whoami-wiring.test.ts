@@ -62,7 +62,7 @@ describe('hf_whoami MCP wiring', () => {
 		await Promise.all([server.connect(serverTransport), client.connect(clientTransport)]);
 
 		try {
-			expect(client.getServerVersion()?.name).toBe('huggingface.co/mcp');
+			expect(client.getServerVersion()?.name).toBe('co.huggingface/mcp');
 			const advertised = (await client.listTools()).tools.find((tool) => tool.name === 'hf_whoami');
 			expect(advertised).toBeDefined();
 			expect(advertised).toMatchObject({

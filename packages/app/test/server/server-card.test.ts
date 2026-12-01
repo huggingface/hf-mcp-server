@@ -61,11 +61,19 @@ describe('MCP Server Card', () => {
 		expect(response.headers.get('cache-control')).toBe('public, max-age=3600');
 		expect(response.headers.get('etag')).toMatch(/^"[A-Za-z0-9_-]+"$/u);
 		const card = (await response.json()) as {
+			name?: unknown;
+			title?: unknown;
+			websiteUrl?: unknown;
+			icons?: Array<{ src?: unknown }>;
 			version?: unknown;
 			remotes?: Array<{ type?: unknown; url?: unknown; headers?: unknown }>;
 			tools?: unknown;
 			packages?: unknown;
 		};
+		expect(card.name).toBe('co.huggingface/mcp');
+		expect(card.title).toBe('Hugging Face');
+		expect(card.websiteUrl).toBe('https://huggingface.co/mcp');
+		expect(card.icons).toEqual([{ src: 'https://huggingface.co/favicon.ico' }]);
 		expect(card.version).toBe(SERVER_VERSION);
 		expect(card.remotes).toEqual([{ type: 'streamable-http', url: `${baseUrl}/mcp` }]);
 		expect(card).not.toHaveProperty('tools');
