@@ -4,11 +4,11 @@ Implementation of the MCP "Definition Tags" SEP (draft; see
 `transports-wg/proposals/XXXX-definition-tags.md`). No SDK or client changes are
 required, and no capability is advertised: tags are advisory.
 
-Results carry a single top-level `tag` field beside `ttlMs` and `cacheScope`, as
-proposed for `CacheableResult`. What it covers is fixed by the method that produced
-the result, so the method is not on the wire in responses. Clients hold one tag per
-method and send them back as a map keyed by method in request `_meta`
-(`io.modelcontextprotocol/knownTags`).
+Results carry a top-level `tag` field beside `ttlMs` and `cacheScope` (as
+proposed for `CacheableResult`) and mirror it in `result._meta["io.modelcontextprotocol/tag"]`.
+On `tools/list`, each tool also carries a per-tool `tool._meta["io.modelcontextprotocol/primitiveTag"]`.
+Clients send their held list/discovery tags in `params._meta["io.modelcontextprotocol/knownTags"]`
+and may also send the called tool's `params._meta["io.modelcontextprotocol/primitiveTag"]`.
 
 The SDK's result schemas are loose objects, so an extra top-level field passes
 validation on both sides without any schema change.
@@ -19,8 +19,13 @@ validation on both sides without any schema change.
 | `server/discover` | `supportedVersions`, `capabilities` and `instructions` together | yes                     |
 | `skills/list`     | the complete skills catalog (entries, not the files)            | no (tag only)           |
 
-The server honours neither old tags nor "honor and signal": it either ignores
-hints (ineligible requests) or rejects stale ones.
+In default `reject` mode (`DEFINITION_TAGS_MODE=reject`), stale tags are rejected
+with `-32987`, except for **unchanged-tool pass-through**: when `tools/list` is
+stale, `server/discover` is absent or verified matching, and `primitiveTag`
+exact-matches the called tool's current definition, the tool executes normally
+and returns `result._meta["io.modelcontextprotocol/staleTags"] = { "tools/list": "<sent>" }`.
+In `DEFINITION_TAGS_MODE=ignore`, list/discover responses still emit tags while
+all `tools/call` checks and stale signals are skipped.
 
 ## When tags are offered
 
@@ -93,7 +98,8 @@ sent are computed.
 
 A mismatch is JSON-RPC error **`-32987`** (`TAG_MISMATCH`; outside JSON-RPC's
 reserved range `-32768..-32000`; the SEP has not allocated a standard code) with
-`data.staleTags` mapping each stale method to the tag the client sent:
+`data.staleTags` mapping each stale method to the tag the client sent (and
+`data.stalePrimitiveTag` when a supplied `primitiveTag` mismatched):
 
 ```json
 { "staleTags": { "tools/list": "sha256:<the client's stale tag>" } }
@@ -121,12 +127,12 @@ checked call is a string comparison in the transport:
 The memo key covers every input to the tool list and discovery result: all
 `x-mcp-*` selection headers, the identified user (requests with a token but no
 identified user are never memoized), client name, user agent, protocol version,
-`DISABLE_TOOLS` and the salt. Changing the salt therefore changes the key, and
-every client mismatches on its next call. Entries expire with the Gradio metadata
-and schema caches (`GRADIO_SCHEMA_CACHE_TTL`/`GRADIO_SPACE_CACHE_TTL`, default 5
-min), the only definitions that can change without a deploy; at most 10,000
-selections are kept (least recently written evicted). The dashboard's "Memo checks"
-counts calls answered this way.
+`DISABLE_TOOLS`, `MCP_EVENTS_ENABLED`, skills catalog availability, and the salt.
+Selections that can depend on settings-derived Gradio spaces (anonymous default
+or `bouquet=all` without `gradio=none`) bypass the memo so remembered tags never
+outlive `SchemaCache` entries; fixed bouquets, PTC, and `gradio=none` keep the
+memo fast path. At most 10,000 selections are kept (least recently written
+evicted). The dashboard's "Memo checks" counts calls answered this way.
 
 ## Tag algorithm
 
@@ -147,6 +153,7 @@ Cost is well under 1 ms per checked call for current lists.
 | Variable                    | Effect                                                                   |
 | --------------------------- | ------------------------------------------------------------------------ |
 | `DEFINITION_TAGS=off`       | Kill switch: no tags, checks or cache hints anywhere.                    |
+| `DEFINITION_TAGS_MODE`      | `reject` (default) or `ignore` (emit tags, skip `tools/call` checks).    |
 | `DEFINITION_TAGS_TTL_MS`    | TTL for eligible list/discovery results (default `300000`; `0` allowed). |
 | `DEFINITION_TAGS_SALT`      | Deploy-wide salt; changing it invalidates every client's tags.           |
 | `DEFINITION_TAGS_TEST=true` | Enables the runtime test salt endpoint below.                            |
