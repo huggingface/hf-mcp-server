@@ -98,7 +98,7 @@ const inferenceProviders = z.preprocess(
 			.string()
 			.min(1)
 			.max(64)
-			.regex(/^[a-z0-9][a-z0-9_-]*$/, 'Provider IDs must be lowercase slugs (e.g. groq, hf-inference, openrouter).')
+			.regex(/^[a-z0-9][a-z0-9_-]*$/, 'Provider IDs must be lowercase slugs (e.g. baseten, hf-inference).')
 			.refine((v) => v !== 'auto' && v !== 'all', 'Use anyProvider=true instead of "auto" or "all".')
 	)
 );
@@ -325,7 +325,7 @@ export const modelsInputSchema = z
 		gated: z.boolean().optional().describe('True matches auto/manual gating; false matches ungated.'),
 		providersAny: inferenceProviders
 			.optional()
-			.describe('OR of provider IDs, e.g. groq, together, hf-inference, openrouter.'),
+			.describe('OR of provider IDs, e.g. baseten, primeintellect, fal-ai, hf-inference.'),
 		anyProvider: z.literal(true).optional().describe('Require any live provider; inference_provider=all.'),
 		inference: z
 			.enum(['warm', 'cold', 'frozen'])
