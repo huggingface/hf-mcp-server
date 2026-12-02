@@ -1,7 +1,7 @@
 import { afterEach, describe, expect, it } from 'vitest';
 import { Client, InMemoryTransport } from '@modelcontextprotocol/client';
 import type { ServerCapabilities } from '@modelcontextprotocol/client';
-import { HF_FS_TOOL_ID, REPO_SEARCH_TOOL_ID } from '@llmindset/hf-mcp';
+import { HF_FS_TOOL_ID, HUB_REPO_DETAILS_TOOL_ID } from '@llmindset/hf-mcp';
 import { createServerFactory } from '../../src/server/mcp-server.js';
 import { WebServer } from '../../src/server/web-server.js';
 import { McpApiClient } from '../../src/server/utils/mcp-api-client.js';
@@ -47,12 +47,12 @@ async function inspectSearchBouquet(): Promise<{
 describe('immutable tool registration', () => {
 	it('registers only fixed and selected tools', async () => {
 		const result = await inspectSearchBouquet();
-		expect(result.toolNames).toEqual(['hf_whoami', REPO_SEARCH_TOOL_ID, HF_FS_TOOL_ID]);
+		expect(result.toolNames).toEqual(['hf_whoami', HUB_REPO_DETAILS_TOOL_ID, HF_FS_TOOL_ID]);
 		expect(result.toolsCapability).toEqual({ listChanged: false });
 	});
 
 	it('does not register tools disabled by server configuration', async () => {
-		process.env.DISABLE_TOOLS = REPO_SEARCH_TOOL_ID;
+		process.env.DISABLE_TOOLS = HUB_REPO_DETAILS_TOOL_ID;
 		expect((await inspectSearchBouquet()).toolNames).toEqual(['hf_whoami', HF_FS_TOOL_ID]);
 	});
 

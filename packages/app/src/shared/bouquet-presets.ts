@@ -3,11 +3,10 @@ import {
 	TOOL_ID_GROUPS,
 	HUB_REPO_DETAILS_TOOL_ID,
 	HF_FS_TOOL_ID,
+	HF_FS_WRITE_TOOL_ID,
 	HF_JOBS_TOOL_ID,
 	DYNAMIC_SPACE_TOOL_ID,
-	REPO_SEARCH_TOOL_ID,
 	CREATE_REPO_TOOL_ID,
-	HF_FILES_FLAG,
 } from '@llmindset/hf-mcp';
 import type { AppSettings } from './settings.js';
 import { GRADIO_IMAGE_FILTER_FLAG } from './behavior-flags.js';
@@ -34,16 +33,16 @@ export const BOUQUETS: Record<string, AppSettings> = {
 		spaceTools: [],
 	},
 	skills: {
-		builtInTools: [HUB_REPO_DETAILS_TOOL_ID, REPO_SEARCH_TOOL_ID, HF_FS_TOOL_ID, HF_JOBS_TOOL_ID],
+		builtInTools: [HUB_REPO_DETAILS_TOOL_ID, HF_FS_TOOL_ID, HF_JOBS_TOOL_ID],
 		spaceTools: [],
 	},
 	research: {
-		builtInTools: [HF_FILES_FLAG, ...TOOL_ID_GROUPS.sandbox, CREATE_REPO_TOOL_ID, HUB_REPO_DETAILS_TOOL_ID],
+		builtInTools: [HF_FS_WRITE_TOOL_ID, ...TOOL_ID_GROUPS.sandbox, CREATE_REPO_TOOL_ID, HUB_REPO_DETAILS_TOOL_ID],
 		spaceTools: [],
 	},
 	intern: {
 		builtInTools: [
-			HF_FILES_FLAG,
+			HF_FS_WRITE_TOOL_ID,
 			...TOOL_ID_GROUPS.sandbox,
 			CREATE_REPO_TOOL_ID,
 			HUB_REPO_DETAILS_TOOL_ID,
@@ -55,7 +54,6 @@ export const BOUQUETS: Record<string, AppSettings> = {
 		builtInTools: [
 			HF_FS_TOOL_ID,
 			HUB_REPO_DETAILS_TOOL_ID,
-			REPO_SEARCH_TOOL_ID,
 			CREATE_REPO_TOOL_ID,
 			DYNAMIC_SPACE_TOOL_ID,
 			HF_JOBS_TOOL_ID,
@@ -84,7 +82,7 @@ export const BOUQUETS: Record<string, AppSettings> = {
 		spaceTools: [],
 	},
 	write: {
-		builtInTools: [CREATE_REPO_TOOL_ID],
+		builtInTools: [CREATE_REPO_TOOL_ID, HF_FS_WRITE_TOOL_ID],
 		spaceTools: [],
 	},
 	dynamic_space: {

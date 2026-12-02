@@ -81,10 +81,30 @@ describe('Jobs progress wiring', () => {
 	it('relays HfJobsTool progress through the registered MCP handler', async () => {
 		const apiClient = new McpApiClient({ type: 'static' }, transportInfo);
 		const factory = createServerFactory(new WebServer(), apiClient);
-		const { server } = await factory({
-			authorization: 'Bearer test-token',
-			'x-mcp-bouquet': 'jobs',
-		});
+		const { server } = await factory(
+			{
+				authorization: 'Bearer test-token',
+				'x-mcp-bouquet': 'jobs',
+			},
+			undefined,
+			true,
+			{
+				authenticatedUser: {
+					id: 'user-1',
+					type: 'user',
+					name: 'alice',
+					orgs: [],
+					auth: {
+						type: 'access_token',
+						accessToken: {
+							displayName: 'write-token',
+							role: 'write',
+							createdAt: '2026-01-01T00:00:00.000Z',
+						},
+					},
+				},
+			}
+		);
 		const client = new Client({ name: 'jobs-progress-test', version: '1.0.0' });
 		const [clientTransport, serverTransport] = InMemoryTransport.createLinkedPair();
 		await Promise.all([server.connect(serverTransport), client.connect(clientTransport)]);

@@ -1,4 +1,9 @@
-import { ALL_BUILTIN_TOOL_IDS, HF_FS_TOOL_ID, HUB_REPO_DETAILS_TOOL_ID, REPO_SEARCH_TOOL_ID } from '@llmindset/hf-mcp';
+import {
+	ALL_BUILTIN_TOOL_IDS,
+	BUILTIN_TOOL_REQUIREMENTS,
+	type BuiltinToolId,
+	type CapabilityRequirement,
+} from '@llmindset/hf-mcp';
 
 // Define the settings types
 interface SpaceTool {
@@ -8,20 +13,33 @@ interface SpaceTool {
 	emoji: string;
 }
 
+/**
+ * Recognized experimental feature flags returned by `GET /api/settings/mcp`.
+ * Currently empty: `hf_sandbox*` has graduated to standard scope-gated tools.
+ */
+export const EXPERIMENTAL_TOOL_IDS: readonly string[] = [];
+
 export interface AppSettings {
 	/** Discovery selection: built-in tool IDs or startup-configured proxy source/tool IDs, not security policies. */
 	builtInTools: string[];
-	spaceTools: SpaceTool[];
+	/** Optional experimental feature flags returned by `GET /api/settings/mcp`. */
+	experimental?: string[];
+	spaceTools?: SpaceTool[];
 }
 
-export const ANONYMOUS_BUILTIN_TOOL_IDS = [REPO_SEARCH_TOOL_ID, HUB_REPO_DETAILS_TOOL_ID, HF_FS_TOOL_ID] as const;
+export const ANONYMOUS_BUILTIN_TOOL_IDS: readonly BuiltinToolId[] = (
+	Object.entries(BUILTIN_TOOL_REQUIREMENTS) as [BuiltinToolId, CapabilityRequirement][]
+)
+	.filter(([, requirement]) => requirement === 'anonymous')
+	.map(([toolId]) => toolId);
 
 export const BOUQUET_FALLBACK: AppSettings = {
 	builtInTools: [...ANONYMOUS_BUILTIN_TOOL_IDS],
+	experimental: [],
 	spaceTools: [],
 };
 
-// Default space tools (exported for reuse)
+// Default space tools (kept for authenticated static mode until Space management removal)
 const DEFAULT_SPACE_TOOLS: SpaceTool[] = [
 	{
 		_id: '6931936f57adaf3524388f9c',
@@ -29,27 +47,6 @@ const DEFAULT_SPACE_TOOLS: SpaceTool[] = [
 		subdomain: 'mcp-tools-z-image-turbo',
 		emoji: '🖼️',
 	},
-
-	// {
-	// 	_id: '69147d8b8dc517cb9b2d313f',
-	// 	name: 'mcp-tools/Qwen-Image-Fast',
-	// 	subdomain: 'mcp-tools-qwen-image-fast',
-	// 	emoji: '🖼️',
-	// },
-	// {
-	// 	_id: '6755d0d9e0ea01e11fa2a38a',
-	// 	name: 'evalstate/flux1_schnell',
-	// 	subdomain: 'evalstate-flux1-schnell',
-	// 	emoji: '🏎️💨',
-	// },
-	/*
-	{
-		_id: '680be03dc38b7fa7d6855910',
-		name: 'abidlabs/EasyGhibli',
-		subdomain: 'abidlabs-easyghibli',
-		emoji: '🦀',
-	},
-	*/
 ];
 
 /**
@@ -57,5 +54,6 @@ const DEFAULT_SPACE_TOOLS: SpaceTool[] = [
  */
 export const DEFAULT_SETTINGS: AppSettings = {
 	builtInTools: [...ALL_BUILTIN_TOOL_IDS],
+	experimental: [],
 	spaceTools: [...DEFAULT_SPACE_TOOLS],
 };

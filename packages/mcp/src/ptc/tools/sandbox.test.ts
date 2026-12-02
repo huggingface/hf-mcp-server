@@ -121,7 +121,7 @@ beforeEach(() => {
 });
 
 describe('sandbox tool definitions', () => {
-	it('registers the v2 names with write access and correct annotations', () => {
+	it('registers the v2 names with canManageJobsAndSandboxes access and correct annotations', () => {
 		expect(SANDBOX_TOOLS.map((t) => t.name)).toEqual([
 			'hf_sandbox_create',
 			'hf_sandbox_status',
@@ -132,7 +132,7 @@ describe('sandbox tool definitions', () => {
 			'hf_sandbox_fs_write',
 		]);
 		for (const t of SANDBOX_TOOLS) {
-			expect(t.access).toBe('write');
+			expect(t.access).toBe('canManageJobsAndSandboxes');
 			expect(t.family).toBe('sandbox');
 			expect(t.description.length).toBeGreaterThanOrEqual(150);
 			expect(t.description.length).toBeLessThanOrEqual(700);

@@ -3,15 +3,16 @@ import {
 	advertisedInputSchema,
 	advertisedOutputSchema,
 	callPtcTool,
-	ptcToolsForAccess,
+	ptcAccessTier,
+	ptcToolsForCapabilities,
 	toPtcError,
+	type AuthCapabilities,
 	type PtcContext,
 	type PtcTool,
 } from '@llmindset/hf-mcp';
 import type { HfWhoamiResponse } from '../utils/hf-whoami-client.js';
 import { createProgressRelay } from '../utils/progress-relay.js';
 import { logToolQuery, type QueryLoggerOptions } from '../utils/query-logger.js';
-import { ptcAccess } from './access.js';
 import { recordPtcRequest, recordPtcToolCall } from './metrics.js';
 import type { PtcBouquet } from '../../shared/ptc-metrics.js';
 
@@ -19,6 +20,7 @@ export interface RegisterPtcToolsOptions {
 	bouquet?: PtcBouquet;
 	hfToken?: string;
 	user?: HfWhoamiResponse;
+	capabilities: AuthCapabilities;
 	clientInfo?: { name: string; version: string };
 	disabledTools: ReadonlySet<string>;
 	/** Base query-log options for this request (session, client, protocol). */
@@ -173,9 +175,9 @@ function handler(tool: PtcTool, options: RegisterPtcToolsOptions) {
  * minus DISABLE_TOOLS. Returns the registered names.
  */
 export function registerPtcTools(server: McpServer, options: RegisterPtcToolsOptions): string[] {
-	const access = ptcAccess(options.hfToken, options.user);
-	recordPtcRequest(options.clientInfo ?? {}, access, options.bouquet ?? 'ptc');
-	const tools = ptcToolsForAccess(access).filter((tool) => !options.disabledTools.has(tool.name));
+	const { capabilities } = options;
+	recordPtcRequest(options.clientInfo ?? {}, ptcAccessTier(capabilities), options.bouquet ?? 'ptc');
+	const tools = ptcToolsForCapabilities(capabilities).filter((tool) => !options.disabledTools.has(tool.name));
 	for (const tool of tools) {
 		server.registerTool(
 			tool.name,

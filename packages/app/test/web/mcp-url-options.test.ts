@@ -31,7 +31,7 @@ describe('welcome page URL reference', () => {
 			jobs: ['hf_jobs'],
 			sandbox: ['hf_sandbox', 'hf_sandbox_exec', 'hf_sandbox_fs'],
 			intern: [
-				'hf_files',
+				'hf_fs_write',
 				'hf_sandbox',
 				'hf_sandbox_exec',
 				'hf_sandbox_fs',

@@ -7,3 +7,4 @@ export * from './output-schema.js';
 export * from './response-schema.js';
 export * from './oauth-scopes.js';
 export * from './normalize.js';
+export * from './capabilities.js';

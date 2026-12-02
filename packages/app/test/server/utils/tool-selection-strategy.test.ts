@@ -12,8 +12,10 @@ import {
 	ALL_BUILTIN_TOOL_IDS,
 	CREATE_REPO_TOOL_ID,
 	DYNAMIC_SPACE_TOOL_ID,
+	FULL_WRITE_CAPABILITIES,
 	HF_FILES_FLAG,
 	HF_FS_TOOL_ID,
+	HF_FS_WRITE_TOOL_ID,
 	HF_JOBS_TOOL_ID,
 	HF_SANDBOX_EXEC_TOOL_ID,
 	HF_SANDBOX_FS_TOOL_ID,
@@ -157,8 +159,9 @@ describe('BOUQUETS configuration', () => {
 		if (bouquet) {
 			expect(bouquet.builtInTools).toEqual(ALL_BUILTIN_TOOL_IDS);
 			expect(bouquet.spaceTools).toEqual([]);
-			expect(bouquet.builtInTools).not.toContain(HF_SANDBOX_TOOL_ID);
-			expect(bouquet.builtInTools).not.toContain(HF_SANDBOX_EXEC_TOOL_ID);
+			expect(bouquet.builtInTools).toContain(HF_SANDBOX_TOOL_ID);
+			expect(bouquet.builtInTools).toContain(HF_SANDBOX_EXEC_TOOL_ID);
+			expect(bouquet.builtInTools).not.toContain(REPO_SEARCH_TOOL_ID);
 		}
 	});
 
@@ -185,7 +188,7 @@ describe('BOUQUETS configuration', () => {
 		expect(bouquet).toBeDefined();
 		if (bouquet) {
 			expect(bouquet.builtInTools).toEqual([
-				HF_FILES_FLAG,
+				HF_FS_WRITE_TOOL_ID,
 				...TOOL_ID_GROUPS.sandbox,
 				CREATE_REPO_TOOL_ID,
 				HUB_REPO_DETAILS_TOOL_ID,
@@ -209,7 +212,6 @@ describe('BOUQUETS configuration', () => {
 			expect(bouquet.builtInTools).toEqual([
 				HF_FS_TOOL_ID,
 				HUB_REPO_DETAILS_TOOL_ID,
-				REPO_SEARCH_TOOL_ID,
 				CREATE_REPO_TOOL_ID,
 				DYNAMIC_SPACE_TOOL_ID,
 				HF_JOBS_TOOL_ID,
@@ -248,6 +250,7 @@ describe('ToolSelectionStrategy', () => {
 				const result = await strategy.selectTools({
 					headers: { 'x-mcp-bouquet': bouquet },
 					hfToken: 'test-token',
+					capabilities: FULL_WRITE_CAPABILITIES,
 				});
 
 				expect(result.enabledToolIds, bouquet).toContain(HF_FS_TOOL_ID);
@@ -274,13 +277,14 @@ describe('ToolSelectionStrategy', () => {
 			const result = await strategy.selectTools(context);
 
 			expect(result.mode).toBe(ToolSelectionMode.BOUQUET_OVERRIDE);
-			expect(result.enabledToolIds).toEqual([HF_FS_TOOL_ID, HUB_REPO_DETAILS_TOOL_ID, REPO_SEARCH_TOOL_ID]);
+			expect(result.enabledToolIds).toEqual([HF_FS_TOOL_ID, HUB_REPO_DETAILS_TOOL_ID]);
 		});
 
 		it('should use bouquet override for search bouquet', async () => {
 			const context: ToolSelectionContext = {
 				headers: { 'x-mcp-bouquet': 'search' },
 				hfToken: 'test-token',
+				capabilities: FULL_WRITE_CAPABILITIES,
 			};
 
 			const result = await strategy.selectTools(context);
@@ -296,6 +300,7 @@ describe('ToolSelectionStrategy', () => {
 			const context: ToolSelectionContext = {
 				headers: { 'x-mcp-bouquet': 'hf_api' },
 				hfToken: 'test-token',
+				capabilities: FULL_WRITE_CAPABILITIES,
 			};
 
 			const result = await strategy.selectTools(context);
@@ -309,6 +314,7 @@ describe('ToolSelectionStrategy', () => {
 			const context: ToolSelectionContext = {
 				headers: { 'x-mcp-bouquet': 'spaces' },
 				hfToken: 'test-token',
+				capabilities: FULL_WRITE_CAPABILITIES,
 			};
 
 			const result = await strategy.selectTools(context);
@@ -322,6 +328,7 @@ describe('ToolSelectionStrategy', () => {
 			const context: ToolSelectionContext = {
 				headers: { 'x-mcp-bouquet': 'all' },
 				hfToken: 'test-token',
+				capabilities: FULL_WRITE_CAPABILITIES,
 			};
 
 			const result = await strategy.selectTools(context);
@@ -335,6 +342,7 @@ describe('ToolSelectionStrategy', () => {
 			const context: ToolSelectionContext = {
 				headers: { 'x-mcp-bouquet': 'openai' },
 				hfToken: 'test-token',
+				capabilities: FULL_WRITE_CAPABILITIES,
 			};
 
 			const result = await strategy.selectTools(context);
@@ -343,7 +351,6 @@ describe('ToolSelectionStrategy', () => {
 			expect(result.enabledToolIds).toEqual([
 				HF_FS_TOOL_ID,
 				HUB_REPO_DETAILS_TOOL_ID,
-				REPO_SEARCH_TOOL_ID,
 				CREATE_REPO_TOOL_ID,
 				DYNAMIC_SPACE_TOOL_ID,
 				HF_JOBS_TOOL_ID,
@@ -358,6 +365,7 @@ describe('ToolSelectionStrategy', () => {
 			const context: ToolSelectionContext = {
 				headers: { 'x-mcp-bouquet': 'sandbox' },
 				hfToken: 'test-token',
+				capabilities: FULL_WRITE_CAPABILITIES,
 			};
 
 			const result = await strategy.selectTools(context);
@@ -376,6 +384,7 @@ describe('ToolSelectionStrategy', () => {
 			const context: ToolSelectionContext = {
 				headers: { 'x-mcp-bouquet': 'files' },
 				hfToken: 'test-token',
+				capabilities: FULL_WRITE_CAPABILITIES,
 			};
 
 			const result = await strategy.selectTools(context);
@@ -389,6 +398,7 @@ describe('ToolSelectionStrategy', () => {
 			const context: ToolSelectionContext = {
 				headers: { 'x-mcp-bouquet': 'invalid_bouquet' },
 				hfToken: 'test-token',
+				capabilities: FULL_WRITE_CAPABILITIES,
 			};
 
 			const result = await strategy.selectTools(context);
@@ -411,6 +421,7 @@ describe('ToolSelectionStrategy', () => {
 				},
 				userSettings,
 				hfToken: 'test-token',
+				capabilities: FULL_WRITE_CAPABILITIES,
 			};
 
 			const result = await strategy.selectTools(context);
@@ -432,6 +443,7 @@ describe('ToolSelectionStrategy', () => {
 				headers: { 'x-mcp-mix': 'hf_api' },
 				userSettings,
 				hfToken: 'test-token',
+				capabilities: FULL_WRITE_CAPABILITIES,
 			};
 
 			const result = await strategy.selectTools(context);
@@ -450,7 +462,7 @@ describe('ToolSelectionStrategy', () => {
 
 		it('should mix sandbox tool with user settings', async () => {
 			const userSettings: AppSettings = {
-				builtInTools: [REPO_SEARCH_TOOL_ID],
+				builtInTools: [HUB_REPO_DETAILS_TOOL_ID],
 				spaceTools: [],
 			};
 
@@ -458,13 +470,14 @@ describe('ToolSelectionStrategy', () => {
 				headers: { 'x-mcp-mix': 'sandbox' },
 				userSettings,
 				hfToken: 'test-token',
+				capabilities: FULL_WRITE_CAPABILITIES,
 			};
 
 			const result = await strategy.selectTools(context);
 
 			expect(result.mode).toBe(ToolSelectionMode.MIX);
 			expect(result.enabledToolIds).toEqual([
-				REPO_SEARCH_TOOL_ID,
+				HUB_REPO_DETAILS_TOOL_ID,
 				HF_SANDBOX_TOOL_ID,
 				HF_SANDBOX_EXEC_TOOL_ID,
 				HF_SANDBOX_FS_TOOL_ID,
@@ -482,6 +495,7 @@ describe('ToolSelectionStrategy', () => {
 				headers: { 'x-mcp-mix': 'search' },
 				userSettings,
 				hfToken: 'test-token',
+				capabilities: FULL_WRITE_CAPABILITIES,
 			};
 
 			const result = await strategy.selectTools(context);
@@ -495,7 +509,7 @@ describe('ToolSelectionStrategy', () => {
 
 		it('should mix files tool with user settings', async () => {
 			const userSettings: AppSettings = {
-				builtInTools: [REPO_SEARCH_TOOL_ID],
+				builtInTools: [HUB_REPO_DETAILS_TOOL_ID],
 				spaceTools: [],
 			};
 
@@ -503,6 +517,7 @@ describe('ToolSelectionStrategy', () => {
 				headers: { 'x-mcp-mix': 'files' },
 				userSettings,
 				hfToken: 'test-token',
+				capabilities: FULL_WRITE_CAPABILITIES,
 			};
 
 			const result = await strategy.selectTools(context);
@@ -510,7 +525,7 @@ describe('ToolSelectionStrategy', () => {
 			expect(result.mode).toBe(ToolSelectionMode.MIX);
 			expect(result.reason).toBe('User settings + mix(files)');
 			expect(result.mixedBouquet).toEqual(['files']);
-			expect(result.enabledToolIds).toEqual([REPO_SEARCH_TOOL_ID, HF_FS_TOOL_ID]);
+			expect(result.enabledToolIds).toEqual([HUB_REPO_DETAILS_TOOL_ID, HF_FS_TOOL_ID]);
 		});
 
 		it('should deduplicate tools when mixing', async () => {
@@ -523,6 +538,7 @@ describe('ToolSelectionStrategy', () => {
 				headers: { 'x-mcp-mix': 'search' },
 				userSettings,
 				hfToken: 'test-token',
+				capabilities: FULL_WRITE_CAPABILITIES,
 			};
 
 			const result = await strategy.selectTools(context);
@@ -545,6 +561,7 @@ describe('ToolSelectionStrategy', () => {
 				headers: { 'x-mcp-mix': 'hf_api,search' },
 				userSettings,
 				hfToken: 'test-token',
+				capabilities: FULL_WRITE_CAPABILITIES,
 			};
 
 			const result = await strategy.selectTools(context);
@@ -559,16 +576,16 @@ describe('ToolSelectionStrategy', () => {
 			expect(result.enabledToolIds).toEqual(withHfFs(expectedTools));
 		});
 
-		it('should ignore mix when no user settings available', async () => {
+		it('should report MIX mode when mixing into scope-based defaults', async () => {
 			const context: ToolSelectionContext = {
 				headers: { 'x-mcp-mix': 'hf_api' },
 				hfToken: 'test-token',
+				capabilities: FULL_WRITE_CAPABILITIES,
 			};
 
 			const result = await strategy.selectTools(context);
 
-			// Should fall through to fallback since no user settings to mix with
-			expect(result.mode).toBe(ToolSelectionMode.FALLBACK);
+			expect(result.mode).toBe(ToolSelectionMode.MIX);
 			expect(result.enabledToolIds).toEqual(normalizeBuiltInTools([...ALL_BUILTIN_TOOL_IDS, ...TOOL_ID_GROUPS.hf_api]));
 		});
 
@@ -582,6 +599,7 @@ describe('ToolSelectionStrategy', () => {
 				headers: { 'x-mcp-mix': 'invalid_mix' },
 				userSettings,
 				hfToken: 'test-token',
+				capabilities: FULL_WRITE_CAPABILITIES,
 			};
 
 			const result = await strategy.selectTools(context);
@@ -601,6 +619,7 @@ describe('ToolSelectionStrategy', () => {
 					spaceTools: [],
 				},
 				hfToken: 'test-token',
+				capabilities: FULL_WRITE_CAPABILITIES,
 			});
 
 			expect(CREATE_REPO_TOOL_ID).toBe('create_repo');
@@ -611,18 +630,19 @@ describe('ToolSelectionStrategy', () => {
 			const result = await strategy.selectTools({
 				headers: {},
 				userSettings: {
-					builtInTools: ['model_search', 'unknown_tool', REPO_SEARCH_TOOL_ID],
+					builtInTools: ['model_search', 'unknown_tool', REPO_SEARCH_TOOL_ID, HUB_REPO_DETAILS_TOOL_ID],
 					spaceTools: [],
 				},
 				hfToken: 'test-token',
+				capabilities: FULL_WRITE_CAPABILITIES,
 			});
 
-			expect(result.enabledToolIds).toEqual([REPO_SEARCH_TOOL_ID, HF_FS_TOOL_ID]);
+			expect(result.enabledToolIds).toEqual([HUB_REPO_DETAILS_TOOL_ID, HF_FS_TOOL_ID]);
 		});
 
 		it('should restrict anonymous user settings to the anonymous allowlist', async () => {
 			const userSettings: AppSettings = {
-				builtInTools: [CREATE_REPO_TOOL_ID, REPO_SEARCH_TOOL_ID, HF_SANDBOX_TOOL_ID],
+				builtInTools: [CREATE_REPO_TOOL_ID, HUB_REPO_DETAILS_TOOL_ID, HF_SANDBOX_TOOL_ID],
 				spaceTools: [],
 			};
 
@@ -634,7 +654,7 @@ describe('ToolSelectionStrategy', () => {
 			const result = await strategy.selectTools(context);
 
 			expect(result.mode).toBe(ToolSelectionMode.INTERNAL_API);
-			expect(result.enabledToolIds).toEqual([REPO_SEARCH_TOOL_ID, HF_FS_TOOL_ID]);
+			expect(result.enabledToolIds).toEqual([HUB_REPO_DETAILS_TOOL_ID, HF_FS_TOOL_ID]);
 		});
 
 		it('should auto-enable sandbox exec when sandbox is enabled in user settings', async () => {
@@ -647,6 +667,7 @@ describe('ToolSelectionStrategy', () => {
 				headers: {},
 				userSettings,
 				hfToken: 'test-token',
+				capabilities: FULL_WRITE_CAPABILITIES,
 			};
 
 			const result = await strategy.selectTools(context);
@@ -662,7 +683,7 @@ describe('ToolSelectionStrategy', () => {
 
 		it('should use provided user settings in internal API mode', async () => {
 			const userSettings: AppSettings = {
-				builtInTools: [REPO_SEARCH_TOOL_ID, HF_JOBS_TOOL_ID],
+				builtInTools: [HUB_REPO_DETAILS_TOOL_ID, HF_JOBS_TOOL_ID],
 				spaceTools: [],
 			};
 
@@ -670,6 +691,7 @@ describe('ToolSelectionStrategy', () => {
 				headers: {},
 				userSettings,
 				hfToken: 'test-token',
+				capabilities: FULL_WRITE_CAPABILITIES,
 			};
 
 			const result = await strategy.selectTools(context);
@@ -686,6 +708,7 @@ describe('ToolSelectionStrategy', () => {
 				type: 'external',
 				externalUrl: 'https://api.example.com/settings',
 				hfToken: 'test-token',
+				capabilities: FULL_WRITE_CAPABILITIES,
 			};
 
 			const externalTransportInfo: TransportInfo = {
@@ -708,6 +731,7 @@ describe('ToolSelectionStrategy', () => {
 				headers: {},
 				userSettings,
 				hfToken: 'test-token',
+				capabilities: FULL_WRITE_CAPABILITIES,
 			};
 
 			const result = await externalStrategy.selectTools(context);
@@ -722,6 +746,7 @@ describe('ToolSelectionStrategy', () => {
 				type: 'external',
 				externalUrl: 'https://api.example.com/settings',
 				hfToken: 'test-token',
+				capabilities: FULL_WRITE_CAPABILITIES,
 			};
 
 			const externalTransportInfo: TransportInfo = {
@@ -744,13 +769,13 @@ describe('ToolSelectionStrategy', () => {
 				headers: {},
 				userSettings,
 				hfToken: 'test-token',
+				capabilities: FULL_WRITE_CAPABILITIES,
 			};
 
 			const result = await externalStrategy.selectTools(context);
 
 			expect(result.mode).toBe(ToolSelectionMode.EXTERNAL_API);
-			expect(result.enabledToolIds).toEqual([HF_FS_TOOL_ID]);
-			expect(result.behaviorFlags.enableHfFsWrite).toBe(true);
+			expect(result.enabledToolIds).toEqual([HF_FS_WRITE_TOOL_ID, HF_FS_TOOL_ID]);
 			expect(result.reason).toBe('External API user settings');
 		});
 
@@ -759,6 +784,7 @@ describe('ToolSelectionStrategy', () => {
 				type: 'external',
 				externalUrl: 'https://api.example.com/settings',
 				hfToken: 'test-token',
+				capabilities: FULL_WRITE_CAPABILITIES,
 			};
 
 			const externalTransportInfo: TransportInfo = {
@@ -781,6 +807,7 @@ describe('ToolSelectionStrategy', () => {
 				headers: {},
 				userSettings,
 				hfToken: 'test-token',
+				capabilities: FULL_WRITE_CAPABILITIES,
 			};
 
 			const result = await externalStrategy.selectTools(context);
@@ -801,13 +828,14 @@ describe('ToolSelectionStrategy', () => {
 			const context: ToolSelectionContext = {
 				headers: {},
 				hfToken: 'test-token',
+				capabilities: FULL_WRITE_CAPABILITIES,
 			};
 
 			const result = await strategy.selectTools(context);
 
 			expect(result.mode).toBe(ToolSelectionMode.FALLBACK);
 			expect(result.enabledToolIds).toEqual(normalizeBuiltInTools(ALL_BUILTIN_TOOL_IDS));
-			expect(result.reason).toBe('Fallback - no settings available');
+			expect(result.reason).toBe('Scope-based defaults');
 			expect(result.baseSettings).toBeUndefined();
 		});
 
@@ -815,6 +843,7 @@ describe('ToolSelectionStrategy', () => {
 			const context: ToolSelectionContext = {
 				headers: null,
 				hfToken: 'test-token',
+				capabilities: FULL_WRITE_CAPABILITIES,
 			};
 
 			const result = await strategy.selectTools(context);
@@ -831,15 +860,16 @@ describe('ToolSelectionStrategy', () => {
 			expect(result.enabledToolIds).toContain(HF_FS_TOOL_ID);
 		});
 
-		it('should apply sandbox mix in fallback mode', async () => {
+		it('should apply sandbox mix onto scope-based defaults in MIX mode', async () => {
 			const context: ToolSelectionContext = {
 				headers: { 'x-mcp-mix': 'sandbox' },
 				hfToken: 'test-token',
+				capabilities: FULL_WRITE_CAPABILITIES,
 			};
 
 			const result = await strategy.selectTools(context);
 
-			expect(result.mode).toBe(ToolSelectionMode.FALLBACK);
+			expect(result.mode).toBe(ToolSelectionMode.MIX);
 			expect(result.enabledToolIds).toEqual(
 				normalizeBuiltInTools([
 					...ALL_BUILTIN_TOOL_IDS,
@@ -863,12 +893,12 @@ describe('ToolSelectionStrategy', () => {
 				headers: {},
 				userSettings: flaggedSettings,
 				hfToken: 'test-token',
+				capabilities: FULL_WRITE_CAPABILITIES,
 			});
 
-			expect(result.enabledToolIds).toEqual([HF_FS_TOOL_ID]);
+			expect(result.enabledToolIds).toEqual([HF_FS_WRITE_TOOL_ID, HF_FS_TOOL_ID]);
 			expect(result.behaviorFlags).toEqual({
 				stripGradioImages: true,
-				enableHfFsWrite: true,
 			});
 		});
 
@@ -881,7 +911,6 @@ describe('ToolSelectionStrategy', () => {
 			expect(result.enabledToolIds).toEqual([HF_FS_TOOL_ID]);
 			expect(result.behaviorFlags).toEqual({
 				stripGradioImages: false,
-				enableHfFsWrite: false,
 			});
 		});
 	});
@@ -897,6 +926,7 @@ describe('ToolSelectionStrategy', () => {
 				headers: {},
 				userSettings,
 				hfToken: 'test-token',
+				capabilities: FULL_WRITE_CAPABILITIES,
 			};
 
 			const result = await strategy.selectTools(context);
@@ -916,6 +946,7 @@ describe('ToolSelectionStrategy', () => {
 				headers: { 'x-mcp-mix': 'search' },
 				userSettings,
 				hfToken: 'test-token',
+				capabilities: FULL_WRITE_CAPABILITIES,
 			};
 
 			const result = await strategy.selectTools(context);
@@ -937,6 +968,7 @@ describe('ToolSelectionStrategy', () => {
 					headers: { 'x-mcp-mix': bouquetName },
 					userSettings,
 					hfToken: 'test-token',
+					capabilities: FULL_WRITE_CAPABILITIES,
 				};
 
 				const result = await strategy.selectTools(context);
@@ -976,6 +1008,7 @@ describe('ToolSelectionStrategy', () => {
 				headers: { 'x-mcp-mix': 'all' },
 				userSettings,
 				hfToken: 'test-token',
+				capabilities: FULL_WRITE_CAPABILITIES,
 			};
 
 			const result = await strategy.selectTools(context);
@@ -1005,6 +1038,48 @@ describe('ToolSelectionStrategy', () => {
 					emoji: '📊',
 				},
 			]);
+		});
+	});
+
+	describe('Scope-based capability gating', () => {
+		it('intersects explicit bouquets with under-scoped capabilities so privileged tools are never advertised', async () => {
+			const readOnlyCapabilities = {
+				isAuthenticated: true,
+				isVerified: true,
+				canCreateRepos: false,
+				canWriteFiles: false,
+				canReadJobs: false,
+				canManageJobsAndSandboxes: false,
+			};
+
+			const internResult = await strategy.selectTools({
+				headers: { 'x-mcp-bouquet': 'intern' },
+				hfToken: 'hf_oauth_read_only',
+				capabilities: readOnlyCapabilities,
+			});
+			expect(internResult.enabledToolIds).toEqual([HUB_REPO_DETAILS_TOOL_ID, HF_FS_TOOL_ID]);
+
+			const jobsResult = await strategy.selectTools({
+				headers: { 'x-mcp-bouquet': 'jobs' },
+				hfToken: 'hf_oauth_read_only',
+				capabilities: readOnlyCapabilities,
+			});
+			expect(jobsResult.enabledToolIds).toEqual([HF_FS_TOOL_ID]);
+
+			const writeOnlyCapabilities = {
+				isAuthenticated: true,
+				isVerified: true,
+				canCreateRepos: false,
+				canWriteFiles: true,
+				canReadJobs: false,
+				canManageJobsAndSandboxes: false,
+			};
+			const writeBouquetResult = await strategy.selectTools({
+				headers: { 'x-mcp-bouquet': 'write' },
+				hfToken: 'hf_oauth_write_repos',
+				capabilities: writeOnlyCapabilities,
+			});
+			expect(writeBouquetResult.enabledToolIds).toEqual([HF_FS_WRITE_TOOL_ID, HF_FS_TOOL_ID]);
 		});
 	});
 });

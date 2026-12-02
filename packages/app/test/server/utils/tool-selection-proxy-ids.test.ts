@@ -95,50 +95,29 @@ describe('ToolSelectionStrategy proxy source IDs and anonymous discovery', () =>
 		expect(result.enabledToolIds.filter((id) => !PUBLIC_TOOL_NAMES.includes(id))).toEqual(
 			headers['x-mcp-bouquet'] === 'proxy' ? [HF_FS_TOOL_ID] : ANONYMOUS_IDS
 		);
-		expect(result.behaviorFlags).toEqual({ stripGradioImages: false, enableHfFsWrite: false });
+		expect(result.behaviorFlags).toEqual({ stripGradioImages: false });
 	});
 
-	it.each(['supplied settings', 'external settings API'] as const)(
-		'uses server policies for group and individual IDs from %s',
-		async (source) => {
-			// Exercise the actual settings-fetch branch without making network calls.
-			if (source === 'external settings API') {
-				vi.stubEnv('NODE_ENV', 'production');
-				vi.stubEnv('VITEST', '');
-				vi.spyOn(apiClient, 'getTransportInfo').mockReturnValue({
-					transport: 'streamableHttpJson',
-					defaultHfTokenSet: false,
-					externalApiMode: true,
-				});
-			}
-			const getSettings = vi.spyOn(apiClient, 'getSettings');
-			for (const selectedId of [
-				'multi_tool_proxy',
-				...PUBLIC_TOOL_NAMES,
-				'legacy_proxy',
-				'private_proxy',
-				...PRIVATE_TOOL_NAMES,
-			]) {
-				const settings = settingsFor(selectedId, ...ALL_BUILTIN_TOOL_IDS, ...TOOL_ID_GROUPS.sandbox);
-				getSettings.mockResolvedValue(settings);
-				const result = await strategy.selectTools({
-					headers: {},
-					...(source === 'supplied settings' ? { userSettings: settings } : {}),
-				});
-				const isPublic = ['multi_tool_proxy', ...PUBLIC_TOOL_NAMES].includes(selectedId);
-				expect(result.enabledToolIds).toEqual(isPublic ? [selectedId, ...ANONYMOUS_IDS] : ANONYMOUS_IDS);
-				expect(result.mode).toBe(
-					source === 'external settings API' ? ToolSelectionMode.EXTERNAL_API : ToolSelectionMode.INTERNAL_API
-				);
-			}
-			if (source === 'external settings API') {
-				expect(getSettings).toHaveBeenCalledTimes(7);
-				expect(getSettings).toHaveBeenCalledWith(undefined);
-			} else {
-				expect(getSettings).not.toHaveBeenCalled();
-			}
+	it('uses server policies for group and individual IDs from supplied settings', async () => {
+		const getSettings = vi.spyOn(apiClient, 'getSettings');
+		for (const selectedId of [
+			'multi_tool_proxy',
+			...PUBLIC_TOOL_NAMES,
+			'legacy_proxy',
+			'private_proxy',
+			...PRIVATE_TOOL_NAMES,
+		]) {
+			const settings = settingsFor(selectedId, ...ALL_BUILTIN_TOOL_IDS, ...TOOL_ID_GROUPS.sandbox);
+			const result = await strategy.selectTools({
+				headers: {},
+				userSettings: settings,
+			});
+			const isPublic = ['multi_tool_proxy', ...PUBLIC_TOOL_NAMES].includes(selectedId);
+			expect(result.enabledToolIds).toEqual(isPublic ? [selectedId, ...ANONYMOUS_IDS] : ANONYMOUS_IDS);
+			expect(result.mode).toBe(ToolSelectionMode.INTERNAL_API);
 		}
-	);
+		expect(getSettings).not.toHaveBeenCalled();
+	});
 
 	it('keeps the source group ID for multiple tools without expanding an individual selection', async () => {
 		const group = await strategy.selectTools({ headers: {}, userSettings: settingsFor('multi_tool_proxy') });
@@ -151,8 +130,15 @@ describe('ToolSelectionStrategy proxy source IDs and anonymous discovery', () =>
 		}
 	});
 
+	it('includes allowAnonymous public proxies in default anonymous discovery, never private proxies', async () => {
+		const result = await strategy.selectTools({ headers: {} });
+		expect(result.enabledToolIds).toEqual([...ANONYMOUS_IDS, ...PUBLIC_TOOL_NAMES]);
+		for (const privateTool of PRIVATE_TOOL_NAMES) {
+			expect(result.enabledToolIds).not.toContain(privateTool);
+		}
+	});
+
 	it.each<SelectionCase>([
-		{ label: 'fallback', headers: {} },
 		{ label: 'all bouquet', headers: { 'x-mcp-bouquet': 'all' } },
 		{ label: 'empty settings', headers: {}, userSettings: settingsFor() },
 		{ label: 'built-in settings', headers: {}, userSettings: settingsFor(CREATE_REPO_TOOL_ID) },
@@ -173,17 +159,44 @@ describe('ToolSelectionStrategy proxy source IDs and anonymous discovery', () =>
 			for (const userSettings of [settingsFor('multi_tool_proxy'), settingsFor(...PUBLIC_TOOL_NAMES)]) {
 				const anonymous = await strategy.selectTools({ headers: {}, userSettings });
 				expect(anonymous.enabledToolIds).toEqual([HF_FS_TOOL_ID]);
-				const authenticated = await strategy.selectTools({ headers: {}, userSettings, hfToken: 'hf_test_token' });
-				expect(authenticated.enabledToolIds).toEqual([...userSettings.builtInTools, HF_FS_TOOL_ID]);
+				const unverified = await strategy.selectTools({ headers: {}, userSettings, hfToken: 'hf_test_token' });
+				expect(unverified.enabledToolIds).toEqual([HF_FS_TOOL_ID]);
+				const verified = await strategy.selectTools({
+					headers: {},
+					userSettings,
+					hfToken: 'hf_test_token',
+					userDetails: {
+						id: 'u1',
+						type: 'user',
+						name: 'alice',
+						orgs: [],
+						auth: {
+							type: 'access_token',
+							accessToken: { displayName: 'r', role: 'read', createdAt: '2026-01-01T00:00:00.000Z' },
+						},
+					},
+				});
+				expect(verified.enabledToolIds).toEqual([...userSettings.builtInTools, HF_FS_TOOL_ID]);
 			}
 		}
 	);
 
 	it.each(['proxy', 'mix', 'settings', 'fallback'] as const)(
-		'preserves authenticated legacy selection for %s',
+		'preserves authenticated write-PAT selection for %s',
 		async (selection) => {
+			const writeUser = {
+				id: 'u1',
+				type: 'user' as const,
+				name: 'alice',
+				orgs: [],
+				auth: {
+					type: 'access_token',
+					accessToken: { displayName: 'w', role: 'write', createdAt: '2026-01-01T00:00:00.000Z' },
+				},
+			};
 			const result = await strategy.selectTools({
 				hfToken: 'hf_test_token',
+				userDetails: writeUser,
 				headers:
 					selection === 'proxy' ? { 'x-mcp-bouquet': 'proxy' } : selection === 'mix' ? { 'x-mcp-mix': 'proxy' } : {},
 				...(selection === 'settings'
@@ -197,7 +210,7 @@ describe('ToolSelectionStrategy proxy source IDs and anonymous discovery', () =>
 						? [...ALL_BUILTIN_TOOL_IDS, ...PUBLIC_TOOL_NAMES, ...PRIVATE_TOOL_NAMES]
 						: selection === 'settings'
 							? ['multi_tool_proxy', 'legacy_proxy', 'private_proxy', CREATE_REPO_TOOL_ID, HF_FS_TOOL_ID]
-							: [...ALL_BUILTIN_TOOL_IDS];
+							: [...ALL_BUILTIN_TOOL_IDS, ...PUBLIC_TOOL_NAMES, ...PRIVATE_TOOL_NAMES];
 			expect(result.enabledToolIds).toEqual(expected);
 		}
 	);
@@ -237,9 +250,10 @@ describe('ToolSelectionStrategy proxy source IDs and anonymous discovery', () =>
 		expect(supplied.enabledToolIds).toEqual([HF_FS_TOOL_ID]);
 		vi.stubEnv('NODE_ENV', 'production');
 		vi.stubEnv('VITEST', '');
-		vi.spyOn(apiClient, 'getSettings').mockResolvedValue(settings);
+		const getSettings = vi.spyOn(apiClient, 'getSettings').mockResolvedValue(settings);
 		const external = await strategy.selectTools({ headers: {} });
-		expect(external.enabledToolIds).toEqual([HF_FS_TOOL_ID]);
+		expect(getSettings).not.toHaveBeenCalled();
+		expect(external.enabledToolIds).toEqual([...ANONYMOUS_IDS, ...PUBLIC_TOOL_NAMES]);
 	});
 
 	it.each([

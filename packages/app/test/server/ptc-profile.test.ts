@@ -10,7 +10,9 @@ import {
 	PtcError,
 	callPtcTool,
 	getPtcTool,
-	ptcToolsForAccess,
+	ptcAccessTier,
+	ptcToolsForCapabilities,
+	resolveAuthCapabilities,
 } from '@llmindset/hf-mcp';
 import { createServerFactory } from '../../src/server/mcp-server.js';
 import { createProxyServerFactory } from '../../src/server/mcp-proxy.js';
@@ -22,7 +24,7 @@ import {
 } from '../../src/server/utils/direct-tool-settings.js';
 import { definitionTagsPolicy } from '../../src/server/definition-tags/policy.js';
 import { definitionTagsMemoKey } from '../../src/server/definition-tags/memo.js';
-import { getPtcMetrics, ptcAccess, resetPtcMetricsForTests } from '../../src/server/ptc/index.js';
+import { getPtcMetrics, resetPtcMetricsForTests } from '../../src/server/ptc/index.js';
 import type { ServerRequestContext } from '../../src/server/transport/base-transport.js';
 import { StatelessHttpTransport } from '../../src/server/transport/stateless-http-transport.js';
 import * as hfWhoamiClient from '../../src/server/utils/hf-whoami-client.js';
@@ -146,12 +148,29 @@ describe('PTC bouquet registration', () => {
 		expect(getProxy).not.toHaveBeenCalled();
 	});
 
-	it('derives access from token permission only', () => {
-		expect(ptcAccess(undefined, undefined)).toBe('anonymous');
-		expect(ptcAccess('hf_x', undefined)).toBe('authenticated');
-		expect(ptcAccess('hf_x', user('read'))).toBe('authenticated');
-		expect(ptcAccess('hf_x', user('write'))).toBe('write');
-		expect(ptcAccess('hf_x', user('fineGrained'))).toBe('write');
+	it('derives access tier from resolved token capabilities', () => {
+		expect(ptcAccessTier(resolveAuthCapabilities(undefined, undefined))).toBe('anonymous');
+		expect(ptcAccessTier(resolveAuthCapabilities('hf_x', undefined))).toBe('authenticated');
+		expect(ptcAccessTier(resolveAuthCapabilities('hf_x', user('read')))).toBe('authenticated');
+		expect(ptcAccessTier(resolveAuthCapabilities('hf_x', user('write')))).toBe('write');
+		// Fine-grained PAT without write/job permissions is authenticated read-only, not write.
+		expect(ptcAccessTier(resolveAuthCapabilities('hf_x', user('fineGrained')))).toBe('authenticated');
+		expect(
+			ptcAccessTier(
+				resolveAuthCapabilities('hf_x', {
+					...user('fineGrained'),
+					auth: {
+						type: 'access_token',
+						accessToken: {
+							displayName: 'fg-write',
+							role: 'fineGrained',
+							createdAt: '2026-01-01T00:00:00.000Z',
+							fineGrained: { scoped: [{ entity: { _id: 'e1', type: 'user' }, permissions: ['repo.write'] }] },
+						},
+					},
+				})
+			)
+		).toBe('write');
 	});
 
 	it.each(['ptc', 'codemode', 'openaiptc'])(
@@ -166,15 +185,15 @@ describe('PTC bouquet registration', () => {
 				},
 			]);
 			const getGradio = vi.spyOn(gradioDiscovery, 'getGradioSpaces');
-			const cases: Array<
-				[string | undefined, ServerRequestContext | undefined, 'anonymous' | 'authenticated' | 'write']
-			> = [
-				[undefined, undefined, 'anonymous'],
-				['Bearer hf_request_token', undefined, 'authenticated'],
-				['Bearer hf_request_token', { authenticatedUser: user('read') }, 'authenticated'],
-				['Bearer hf_request_token', { authenticatedUser: user('write') }, 'write'],
+			const cases: Array<[string | undefined, ServerRequestContext | undefined]> = [
+				[undefined, undefined],
+				['Bearer hf_request_token', undefined],
+				['Bearer hf_request_token', { authenticatedUser: user('read') }],
+				['Bearer hf_request_token', { authenticatedUser: user('write') }],
 			];
-			for (const [authorization, session, access] of cases) {
+			for (const [authorization, session] of cases) {
+				const token = authorization?.replace(/^Bearer\s+/, '');
+				const expectedTools = ptcToolsForCapabilities(resolveAuthCapabilities(token, session?.authenticatedUser));
 				const headers: Record<string, string> = {
 					'x-mcp-bouquet': bouquet,
 					'x-mcp-gradio': 'owner/space',
@@ -184,7 +203,7 @@ describe('PTC bouquet registration', () => {
 					headers,
 					async (client, api) => {
 						const tools = (await client.listTools()).tools;
-						expect(tools.map((tool) => tool.name)).toEqual(ptcToolsForAccess(access).map((tool) => tool.name));
+						expect(tools.map((tool) => tool.name)).toEqual(expectedTools.map((tool) => tool.name));
 						for (const tool of tools) {
 							expect(tool.inputSchema).toMatchObject({ type: 'object' });
 							expect(tool.outputSchema).toMatchObject({ type: 'object' });
@@ -680,5 +699,91 @@ describe('PTC bouquet registration', () => {
 			session
 		);
 		expect(ptcServer.server.getCapabilities().extensions?.['io.modelcontextprotocol/events']).toBeUndefined();
+	});
+
+	it('filters PTC tools accurately across OAuth scopes and fine-grained PAT permissions', async () => {
+		const makeOAuth = (scope: string) => {
+			const h = Buffer.from(JSON.stringify({ alg: 'RS256' })).toString('base64url');
+			const p = Buffer.from(JSON.stringify({ sub: 'u1', scope })).toString('base64url');
+			return `hf_oauth_${h}.${p}.sig`;
+		};
+		const oauthUser: HfWhoamiResponse = {
+			id: 'u1',
+			type: 'user',
+			name: 'alice',
+			orgs: [],
+			auth: { type: 'oauth' },
+		};
+
+		await withProfile(
+			{ 'x-mcp-bouquet': 'ptc', authorization: `Bearer ${makeOAuth('read-repos')}` },
+			async (client) => {
+				const names = (await client.listTools()).tools.map((t) => t.name);
+				expect(names).toContain('hf_whoami');
+				expect(names).toContain('hf_repo_info');
+				expect(names).not.toContain('hf_jobs_list');
+				expect(names).not.toContain('hf_job_run');
+				expect(names).not.toContain('hf_repo_create');
+				expect(names).not.toContain('hf_repo_write_files');
+				expect(names).not.toContain('hf_sandbox_create');
+			},
+			{ session: { authenticatedUser: oauthUser } }
+		);
+
+		await withProfile(
+			{ 'x-mcp-bouquet': 'ptc', authorization: `Bearer ${makeOAuth('read-repos write-repos')}` },
+			async (client) => {
+				const names = (await client.listTools()).tools.map((t) => t.name);
+				expect(names).toContain('hf_repo_write_files');
+				expect(names).not.toContain('hf_repo_create');
+				expect(names).not.toContain('hf_jobs_list');
+				expect(names).not.toContain('hf_sandbox_create');
+			},
+			{ session: { authenticatedUser: oauthUser } }
+		);
+
+		await withProfile(
+			{ 'x-mcp-bouquet': 'ptc', authorization: `Bearer ${makeOAuth('read-repos jobs')}` },
+			async (client) => {
+				const names = (await client.listTools()).tools.map((t) => t.name);
+				expect(names).toContain('hf_jobs_list');
+				expect(names).toContain('hf_job_run');
+				expect(names).toContain('hf_sandbox_create');
+				expect(names).toContain('hf_sandbox_fs_write');
+				expect(names).not.toContain('hf_repo_create');
+				expect(names).not.toContain('hf_repo_write_files');
+			},
+			{ session: { authenticatedUser: oauthUser } }
+		);
+
+		const fgJobRead: HfWhoamiResponse = {
+			id: 'u1',
+			type: 'user',
+			name: 'alice',
+			orgs: [],
+			auth: {
+				type: 'access_token',
+				accessToken: {
+					displayName: 'fg-job-read',
+					role: 'fineGrained',
+					createdAt: '2026-01-01T00:00:00.000Z',
+					fineGrained: { scoped: [{ entity: { _id: 'u1', type: 'user' }, permissions: ['job.read'] }] },
+				},
+			},
+		};
+		await withProfile(
+			{ 'x-mcp-bouquet': 'ptc', authorization: 'Bearer hf_fg_token' },
+			async (client) => {
+				const names = (await client.listTools()).tools.map((t) => t.name);
+				expect(names).toContain('hf_jobs_list');
+				expect(names).toContain('hf_job_get');
+				expect(names).toContain('hf_job_logs');
+				expect(names).not.toContain('hf_job_run');
+				expect(names).not.toContain('hf_sandbox_create');
+				expect(names).not.toContain('hf_repo_create');
+				expect(names).not.toContain('hf_repo_write_files');
+			},
+			{ session: { authenticatedUser: fgJobRead } }
+		);
 	});
 });

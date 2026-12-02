@@ -365,7 +365,10 @@ export function checkErrorEntries(tools) {
 export function checkPointers(tools) {
 	const out = [];
 	const byName = new Map(tools.map((t) => [t.name, t]));
-	const rank = { anonymous: 0, authenticated: 1, write: 2 };
+	const accessImplies = (source, target) =>
+		target === 'anonymous' ||
+		source === target ||
+		(source === 'canManageJobsAndSandboxes' && target === 'canReadJobs');
 	const texts = [];
 	for (const tool of tools) {
 		texts.push({ tool, where: 'description', text: tool.description });
@@ -396,7 +399,7 @@ export function checkPointers(tools) {
 					);
 				continue;
 			}
-			if (tool.access && target.access && rank[target.access] > rank[tool.access])
+			if (tool.access && target.access && !accessImplies(tool.access, target.access))
 				out.push(
 					finding(
 						'pointer_access',

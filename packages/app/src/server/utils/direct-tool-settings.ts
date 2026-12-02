@@ -1,18 +1,12 @@
 import { isPtcProfile } from '../ptc/profile.js';
-import {
-	PTC_TOOL_NAMES,
-	ALL_BUILTIN_TOOL_IDS,
-	DYNAMIC_SPACE_TOOL_ID,
-	HF_FILES_FLAG,
-	HF_FS_WRITE_TOOL_ID,
-	TOOL_ID_GROUPS,
-} from '@llmindset/hf-mcp';
+import { ALL_BUILTIN_TOOL_IDS, HF_WHOAMI_TOOL_ID, PTC_TOOL_NAMES } from '@llmindset/hf-mcp';
+import { GRADIO_IMAGE_FILTER_FLAG } from '../../shared/behavior-flags.js';
 import type { AppSettings } from '../../shared/settings.js';
 import { getProxyToolsConfig, type ProxyToolDefinition } from './proxy-tools-config.js';
 import { isGradioTool } from './gradio-utils.js';
 
-const FIXED_DIRECT_TOOL_NAMES = new Set(['hf_whoami']);
-const LOCAL_DIRECT_TOOL_NAMES = new Set<string>([...ALL_BUILTIN_TOOL_IDS, ...TOOL_ID_GROUPS.sandbox]);
+const FIXED_DIRECT_TOOL_NAMES = new Set<string>([HF_WHOAMI_TOOL_ID]);
+const LOCAL_DIRECT_TOOL_NAMES = new Set<string>(ALL_BUILTIN_TOOL_IDS);
 
 interface ToolCallRequest {
 	method?: unknown;
@@ -32,22 +26,24 @@ function isToolCallRequest(request: unknown): boolean {
 	return (request as ToolCallRequest | null)?.method === 'tools/call';
 }
 
-function isDynamicSpaceInvoke(request: unknown): boolean {
-	const body = request as ToolCallRequest | null;
-	if (body?.method !== 'tools/call' || body.params?.name !== DYNAMIC_SPACE_TOOL_ID) {
-		return false;
+function hasNoGradioImagesPreset(headers?: Record<string, string>): boolean {
+	if (!headers) return false;
+	const bouquet = headers['x-mcp-bouquet']?.trim().toLowerCase();
+	if (bouquet === 'no_gradio_images') return true;
+	const mix = headers['x-mcp-mix'];
+	if (typeof mix === 'string') {
+		return mix
+			.split(',')
+			.map((s) => s.trim().toLowerCase())
+			.includes('no_gradio_images');
 	}
-	const args = body.params.arguments;
-	return typeof args === 'object' && args !== null && 'operation' in args && args.operation === 'invoke';
+	return false;
 }
 
-function noImageContentRequested(headers?: Record<string, string>): boolean {
-	return headers?.['x-mcp-no-image-content']?.trim().toLowerCase() === 'true';
-}
-
-function settingsFor(ids: string[]): AppSettings {
+function settingsFor(ids: string[], headers?: Record<string, string>): AppSettings {
+	const builtInTools = hasNoGradioImagesPreset(headers) ? [...ids, GRADIO_IMAGE_FILTER_FLAG] : ids;
 	return {
-		builtInTools: ids,
+		builtInTools,
 		spaceTools: [],
 	};
 }
@@ -70,12 +66,12 @@ export function withoutDiscoverySelectionHeaders(headers: Record<string, string>
 
 /**
  * Returns request-local settings for direct calls whose execution contract is
- * known without consulting per-user discovery settings.
+ * known without consulting remote discovery settings.
  *
- * `undefined` means that the normal settings path is still required. Generated
- * Gradio aliases need the user's Space mapping, while dynamic Space invocations
- * retain the settings-derived image filtering preference unless the request
- * explicitly opts out of image content.
+ * `ToolSelectionStrategy` still intersects these settings with the caller's
+ * resolved auth capabilities so under-scoped tokens cannot invoke privileged
+ * tools. Generated Gradio aliases (`gr*`/`grp*`) return `undefined` so the
+ * proxy layer can resolve saved or explicit `?gradio=` Spaces.
  */
 export function getDirectToolCallSettings(
 	request: unknown,
@@ -87,36 +83,26 @@ export function getDirectToolCallSettings(
 	}
 	const name = toolCallName(request);
 	if (!name) {
-		return isToolCallRequest(request) ? settingsFor([]) : undefined;
-	}
-
-	if (isDynamicSpaceInvoke(request) && !noImageContentRequested(headers)) {
-		return undefined;
+		return isToolCallRequest(request) ? settingsFor([], headers) : undefined;
 	}
 
 	if (FIXED_DIRECT_TOOL_NAMES.has(name)) {
-		return settingsFor([]);
-	}
-
-	if (name === HF_FS_WRITE_TOOL_ID) {
-		return settingsFor([HF_FILES_FLAG]);
+		return settingsFor([], headers);
 	}
 
 	if (LOCAL_DIRECT_TOOL_NAMES.has(name)) {
-		return settingsFor([name]);
+		return settingsFor([name], headers);
 	}
 
 	if (isConfiguredProxyToolName(name, proxyTools)) {
-		return settingsFor([name]);
+		return settingsFor([name], headers);
 	}
 
-	// Generated Gradio aliases are the only unknown names that can be resolved
-	// through per-user discovery settings.
+	// Generated Gradio aliases (`gr*` / `grp*`) may come from saved settings or explicit ?gradio=.
 	if (isGradioTool(name)) {
 		return undefined;
 	}
 
-	// A definitely unknown call should fail locally without consulting the
-	// user's discovery settings.
-	return settingsFor([]);
+	// A definitely unknown call should fail locally without extra discovery.
+	return settingsFor([], headers);
 }

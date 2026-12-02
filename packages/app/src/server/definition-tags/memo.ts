@@ -27,6 +27,8 @@ export interface MemoKeyInput {
 	salt: string;
 	/** Authenticated user name, when the request identified one. */
 	userName?: string;
+	/** Resolved authorization capability fingerprint so different token scopes never share memo entries. */
+	capabilityFingerprint?: string;
 	clientName?: string;
 	protocolVersion?: string;
 	/** DISABLE_TOOLS, read per request by the server factory. */
@@ -52,6 +54,7 @@ export function definitionTagsMemoKey(input: MemoKeyInput): string | undefined {
 	const parts = {
 		selection,
 		user: hasToken ? input.userName : null,
+		capabilities: input.capabilityFingerprint ?? null,
 		clientName: input.clientName ?? null,
 		userAgent: headers['user-agent'] ?? null,
 		protocolVersion: input.protocolVersion ?? null,

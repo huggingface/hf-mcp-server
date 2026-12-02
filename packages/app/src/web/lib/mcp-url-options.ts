@@ -6,13 +6,13 @@ export const MCP_URL_OPTIONS = [
 	{
 		title: 'Choose a tool preset',
 		query: 'bouquet=files',
-		description: 'Replace your saved built-in tool selection with a focused preset.',
+		description: 'Narrow the default scope-based tools to a focused preset.',
 		note: 'Presets other than “all” also leave out saved Gradio Spaces unless you supply gradio.',
 	},
 	{
-		title: 'Add to your existing tools',
+		title: 'Combine tool presets',
 		query: 'mix=jobs,sandbox',
-		description: 'Add presets to your saved tools, or the defaults if you have no saved selection.',
+		description: 'Combine presets with the default scope-based tools.',
 		note: 'Separate presets with commas. Use mix without bouquet; bouquet takes precedence.',
 	},
 	{

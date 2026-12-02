@@ -13,15 +13,17 @@ import { EVENTS_LIST_METHOD, EVENTS_POLL_METHOD, JOB_STATUS_CHANGED } from '../e
 import { isGradioTool } from '../utils/gradio-utils.js';
 import { fetchHfWhoami, isHfWhoamiUnauthorizedError, type HfWhoamiResponse } from '../utils/hf-whoami-client.js';
 import { isConfiguredProxyToolName } from '../utils/direct-tool-settings.js';
+import { ANONYMOUS_CAPABILITIES, resolveAuthCapabilities, type AuthCapabilities } from '@llmindset/hf-mcp';
 import type { SessionListResult } from '../sessions/session-registry.js';
 
 /**
- * Result returned by ServerFactory containing the server instance and optional user details
+ * Result returned by ServerFactory containing the server instance and resolved capabilities
  */
 export interface ServerFactoryResult {
 	server: McpServer;
 	enabledToolIds?: string[];
 	behaviorFlags?: ToolBehaviorFlags;
+	capabilities: AuthCapabilities;
 }
 
 export interface ServerRequestContext {
@@ -34,6 +36,10 @@ export interface ServerRequestContext {
 	isAuthenticated?: boolean;
 	clientInfo?: { name: string; version: string };
 	authenticatedUser?: HfWhoamiResponse;
+	/** Pre-resolved authorization capabilities for the current request. */
+	capabilities?: AuthCapabilities;
+	/** True for ineligible server/discover requests using the fallback tool list. */
+	discoveryOnly?: boolean;
 	/** Present when this request is eligible for definition tags and cache hints. */
 	definitionTags?: DefinitionTagsPolicy;
 }
@@ -408,6 +414,7 @@ export abstract class BaseTransport {
 		statusCode?: number;
 		userIdentified: boolean;
 		authenticatedUser?: HfWhoamiResponse;
+		capabilities: AuthCapabilities;
 	}> {
 		const { hfToken } = extractAuthBouquetAndMix(headers);
 
@@ -416,37 +423,46 @@ export abstract class BaseTransport {
 				const authenticatedUser = await fetchHfWhoami(hfToken);
 				// Track authenticated connection
 				this.metrics.trackAuthenticatedConnection();
-				return { shouldContinue: true, userIdentified: true, authenticatedUser };
+				return {
+					shouldContinue: true,
+					userIdentified: true,
+					authenticatedUser,
+					capabilities: resolveAuthCapabilities(hfToken, authenticatedUser),
+				};
 			} catch (error) {
 				if (isHfWhoamiUnauthorizedError(error)) {
 					logger.debug('Invalid HF token - returning 401');
 					// Track unauthorized connection
 					this.metrics.trackUnauthorizedConnection();
-					return { shouldContinue: false, statusCode: 401, userIdentified: false };
+					return { shouldContinue: false, statusCode: 401, userIdentified: false, capabilities: ANONYMOUS_CAPABILITIES };
 				}
 				if (isStrictTokenModeEnabled()) {
 					// Validation is unavailable, not necessarily invalid. Do not log error
 					// details that could contain credentials or count this as unauthorized.
 					logger.debug('HF token validation unavailable in strict token mode - returning 503');
-					return { shouldContinue: false, statusCode: 503, userIdentified: false };
+					return { shouldContinue: false, statusCode: 503, userIdentified: false, capabilities: ANONYMOUS_CAPABILITIES };
 				}
 				// For other errors (network issues, 500s, etc.), continue processing
 				// but don't track as authenticated since we couldn't validate
 				logger.debug({ error }, 'Non-401 error from Hugging Face whoami, continuing without auth tracking');
 				// Don't track any auth metrics for this case - token exists but validation failed for non-auth reasons
-				return { shouldContinue: true, userIdentified: false };
+				return {
+					shouldContinue: true,
+					userIdentified: false,
+					capabilities: resolveAuthCapabilities(hfToken, undefined),
+				};
 			}
 		} else {
 			if (isStrictTokenModeEnabled()) {
 				logger.trace('NO TOKEN, STRICT TOKEN MODE enabled - returning 401');
 				this.metrics.trackUnauthorizedConnection();
-				return { shouldContinue: false, statusCode: 401, userIdentified: false };
+				return { shouldContinue: false, statusCode: 401, userIdentified: false, capabilities: ANONYMOUS_CAPABILITIES };
 			}
 			// Track anonymous connection
 			this.metrics.trackAnonymousConnection();
 			const shouldContinue: boolean = !headers['x-mcp-force-auth'];
 			if (!shouldContinue) logger.trace(`NO TOKEN, FORCE AUTH? ${headers['x-mcp-force-auth']}`);
-			return { shouldContinue, userIdentified: false };
+			return { shouldContinue, userIdentified: false, capabilities: ANONYMOUS_CAPABILITIES };
 		}
 	}
 }

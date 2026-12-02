@@ -8,6 +8,7 @@
  * `credential.fineGrained`, so `permissions` is always a list of permission strings.
  */
 import { z } from 'zod';
+import { APP_ENTITY_TYPES, NORMALIZED_FINE_GRAINED_ENTITY_TYPES } from './entity-types.js';
 import type {
 	HfWhoamiAuthenticatedOutput,
 	HfWhoamiCredential,
@@ -40,18 +41,7 @@ const fineGrainedSchema = z
 					entity: z
 						.object({
 							id: nonEmpty,
-							type: z.enum([
-								'model',
-								'dataset',
-								'space',
-								'bucket',
-								'kernel',
-								'collection',
-								'org',
-								'user',
-								'resource_group',
-								'oauth_app',
-							]),
+							type: z.enum(NORMALIZED_FINE_GRAINED_ENTITY_TYPES),
 							name: nonEmpty.optional(),
 						})
 						.strict(),
@@ -90,7 +80,7 @@ const credentialSchema = z.discriminatedUnion('type', [
 			entities: z.array(
 				z
 					.object({
-						type: z.enum(['model', 'dataset', 'space', 'bucket', 'kernel', 'org']).optional(),
+						type: z.enum(APP_ENTITY_TYPES).optional(),
 						name: nonEmpty,
 					})
 					.strict()

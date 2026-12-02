@@ -1,4 +1,5 @@
 import type { z } from 'zod';
+import type { CapabilityRequirement } from '../../whoami/capabilities.js';
 import { normalizePtcArguments, ptcInputIssueMessages } from './arguments.js';
 import { PtcError, toPtcError } from './errors.js';
 
@@ -18,12 +19,10 @@ export const PTC_FAMILIES = [
 ] as const;
 export type PtcFamily = (typeof PTC_FAMILIES)[number];
 
-/**
- * Listing policy for the PTC bouquet: every tool the token can use is listed and
- * clients search them. `anonymous` < `authenticated` (any token) < `write`
- * (any token not reported as read-only). The Hub still enforces permissions per call.
- */
-export type PtcAccess = 'anonymous' | 'authenticated' | 'write';
+// Capability requirements for PTC tools use CapabilityRequirement directly from whoami/capabilities.ts.
+
+/** Summary access tier used for aggregate PTC request metrics. */
+export type PtcAccessTier = 'anonymous' | 'authenticated' | 'write';
 
 export interface PtcProgress {
 	progress: number;
@@ -74,7 +73,7 @@ export interface PtcToolSpec<I extends z.ZodObject, O extends z.ZodObject> {
 	description: string;
 	input: I;
 	output: O;
-	access: PtcAccess;
+	access: CapabilityRequirement;
 	annotations: PtcAnnotations;
 	run(input: z.output<I>, ctx: PtcContext): Promise<z.input<O> | PtcResult<z.input<O>>>;
 }
@@ -87,7 +86,7 @@ export interface PtcTool {
 	readonly description: string;
 	readonly input: z.ZodObject;
 	readonly output: z.ZodObject;
-	readonly access: PtcAccess;
+	readonly access: CapabilityRequirement;
 	readonly annotations: PtcAnnotations;
 	run(input: unknown, ctx: PtcContext): Promise<unknown>;
 }

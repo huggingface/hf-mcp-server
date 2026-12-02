@@ -94,7 +94,7 @@ If you prefer to use configure manually or specify an Authorization Token, use t
 ```
 </details>
 
-Once installed, navigate to https://huggingface.co/settings/mcp to configure your Tools and Spaces.
+Once installed, built-in tools are automatically enabled based on your token's permissions and scopes (anonymous callers receive read-only discovery tools; authenticated tokens receive write, repo creation, and Jobs/Sandbox tools according to their granted scopes). Note that the combined legacy `hf_jobs` tool requires jobs write capability, whereas the PTC profile (`?bouquet=ptc`) exposes read-only job listing/inspection tools (`hf_jobs_list`, `hf_job_get`, `hf_job_logs`) to read-only tokens. Navigate to https://huggingface.co/settings/mcp to manage your MCP setup.
 
 > [!TIP]
 > Add ?no_image_content=true to the URL to remove ImageContent blocks from Gradio Servers.
@@ -227,10 +227,9 @@ The server respects the following environment variables:
 - If running with `stdio` transport, `HF_TOKEN` is used if `DEFAULT_HF_TOKEN` is not set.
 - `MCP_ALLOWED_HOSTS`: Additional comma-separated Host allowlist for MCP and API routes. Loopback hosts `localhost,127.0.0.1,::1` are always allowed. Use exact hostnames or leading wildcard entries such as `*.example.com`.
 - `HF_API_TIMEOUT`: Timeout for Hugging Face API requests in milliseconds (default: 12500ms / 12.5 seconds)
-- `USER_CONFIG_API`: Optional URL for the per-user discovery projection returned by `tools/list`, including configured
-  Spaces. These settings control which deployed tools are advertised, not whether a direct `tools/call` to a known tool
-  may execute. Generated Gradio aliases still use the configured Space mapping. When unset, immutable built-in defaults
-  are used.
+- `USER_CONFIG_API`: Optional URL for per-user MCP settings (`{ "experimental": [], "spaceTools": [] }`). Built-in
+  tool visibility is driven by the caller's resolved token scopes/permissions rather than legacy `builtInTools`
+  toggles; `USER_CONFIG_API` provides opt-in experimental feature flags (when any are registered) and saved Spaces.
 - `ALLOW_INTERNAL_ADDRESS_HOSTS`: Optional comma-separated host allowlist to permit internal/reserved DNS resolutions for trusted domains during outbound checks (supports exact hosts and `*.` wildcards, for example: `huggingface.co,*.hf.space`).
 - `MCP_STRICT_COMPLIANCE`: set to True for GET 405 rejects in JSON Mode (default serves a welcome page).
 - `MCP_STRICT_TOKEN`: set to `true` to reject token-less Streamable HTTP connections with `401` before any server instance is built. Default (unset or any other value) keeps the current behavior: token-less requests continue with the anonymous tool set. Supplied tokens must pass `whoami` validation: invalid tokens return `401`, and unavailable validation (including network errors and upstream failures) returns `503` without allowing the request to proceed. With strict mode disabled, validation failures other than `401` retain the existing fail-open behavior.
@@ -355,26 +354,23 @@ Tool naming depends on how many tools the upstream MCP endpoint returns:
 If an exposed proxy tool name collides with an already-registered tool, the proxy tool is skipped and a warning is
 logged.
 
-You can include these tool names in bouquets or mixes to advertise them through `tools/list`.
-Use `bouquet=proxy` or `mix=proxy` to advertise all proxy tools loaded from `PROXY_TOOLS_CSV` (in addition to the base
-built-in tools). Direct calls to a known startup-configured proxy tool do not depend on that discovery selection,
-but still enforce `allow_anonymous` and `DISABLE_TOOLS`.
+Proxy tools loaded from `PROXY_TOOLS_CSV` are included by default in `tools/list` (gated by verified authentication
+unless `allow_anonymous` is `true`, and subject to `DISABLE_TOOLS`). You can also use `bouquet=proxy` or `mix=proxy`
+when narrowing with bouquets. Direct calls to a known startup-configured proxy tool enforce the same verified-auth,
+`allow_anonymous`, and `DISABLE_TOOLS` rules.
 
-**Selecting proxy tools through the settings API**
+**Experimental flags via `USER_CONFIG_API`**
 
-An upstream `USER_CONFIG_API` response can select an already-loaded proxy source using its ID in `builtInTools`:
+When experimental feature flags are registered in `EXPERIMENTAL_TOOL_IDS`, an upstream `USER_CONFIG_API` response can
+opt a user into recognized flags via:
 
 ```json
 {
-  "builtInTools": ["hfnlweb"],
-  "spaceTools": []
+  "experimental": []
 }
 ```
 
-For this multi-tool source, `hfnlweb` selects both `ask` and `list_sites`; individual tool names can also be selected.
-The upstream API must accept those IDs in its own validation. Source URLs, `allow_anonymous`, and `forward_hf_token`
-remain trusted server-catalog settings, not user settings: the settings API selects tools but cannot grant anonymous
-access or override credential forwarding. Sources must be loaded successfully at startup before the API can select them.
+Source URLs, `allow_anonymous`, and `forward_hf_token` remain trusted server-catalog settings, not user settings.
 
 ### Dynamic Space health checks
 

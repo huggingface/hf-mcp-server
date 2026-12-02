@@ -1,5 +1,11 @@
 import { describe, it, expect, vi } from 'vitest';
-import { isGradioTool, createGradioToolName, parseGradioSpaceIds } from '../../../src/server/utils/gradio-utils.js';
+import {
+	explicitGradioSpaces,
+	isGradioDisabled,
+	isGradioTool,
+	createGradioToolName,
+	parseGradioSpaceIds,
+} from '../../../src/server/utils/gradio-utils.js';
 
 describe('isGradioTool', () => {
 	describe('should return true for valid Gradio tool names', () => {
@@ -413,5 +419,19 @@ describe('parseGradioSpaceIds', () => {
 			expect(result[0].name).toBe('user/my_model');
 			expect(result[0].name).toContain('_');
 		});
+	});
+});
+
+describe('isGradioDisabled and explicitGradioSpaces', () => {
+	it('treats gradio=none case-insensitively and with surrounding whitespace as disabled', () => {
+		expect(isGradioDisabled('none')).toBe(true);
+		expect(isGradioDisabled('None')).toBe(true);
+		expect(isGradioDisabled('  NONE  ')).toBe(true);
+		expect(isGradioDisabled('acme/space')).toBe(false);
+		expect(isGradioDisabled(undefined)).toBe(false);
+
+		expect(explicitGradioSpaces({ 'x-mcp-gradio': 'None' })).toEqual([]);
+		expect(explicitGradioSpaces({ 'x-mcp-gradio': 'acme/space-a, foo/bar' })).toEqual(['acme/space-a', 'foo/bar']);
+		expect(explicitGradioSpaces({})).toEqual([]);
 	});
 });

@@ -1,7 +1,13 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import express from 'express';
 import { Client, StreamableHTTPClientTransport } from '@modelcontextprotocol/client';
-import { PTC_INSTRUCTIONS, callPtcTool, ptcToolsForAccess } from '@llmindset/hf-mcp';
+import {
+	ANONYMOUS_CAPABILITIES,
+	FULL_WRITE_CAPABILITIES,
+	PTC_INSTRUCTIONS,
+	callPtcTool,
+	ptcToolsForCapabilities,
+} from '@llmindset/hf-mcp';
 import { StatelessHttpTransport } from '../../../src/server/transport/stateless-http-transport.js';
 import { createServerFactory } from '../../../src/server/mcp-server.js';
 import { createProxyServerFactory } from '../../../src/server/mcp-proxy.js';
@@ -22,8 +28,9 @@ vi.mock('@llmindset/hf-mcp', async (importOriginal) => ({
 	callPtcTool: vi.fn(),
 }));
 
-// Anonymous lists public tools; the mocked whoami (oauth, no read-only role) lists write tools.
-const names = (authenticated: boolean) => ptcToolsForAccess(authenticated ? 'write' : 'anonymous').map((t) => t.name);
+// Anonymous lists public tools; the mocked whoami (classic write PAT) lists all PTC tools.
+const names = (authenticated: boolean) =>
+	ptcToolsForCapabilities(authenticated ? FULL_WRITE_CAPABILITIES : ANONYMOUS_CAPABILITIES).map((t) => t.name);
 const ERAS = ['2026-07-28', '2025-11-25'] as const;
 const page = {
 	items: [],
@@ -47,7 +54,10 @@ beforeEach(() => {
 		type: 'user',
 		name: 'alice',
 		orgs: [],
-		auth: { type: 'oauth' },
+		auth: {
+			type: 'access_token',
+			accessToken: { displayName: 'write-pat', role: 'write', createdAt: '2026-01-01T00:00:00.000Z' },
+		},
 	});
 	vi.spyOn(proxyConfig, 'getProxyToolsConfig').mockReturnValue([
 		{ proxyId: 'proxy', toolName: 'hf_models_search', upstreamToolName: 'collision', url: 'https://proxy.example/mcp' },

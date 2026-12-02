@@ -1,4 +1,4 @@
-import { PTC_TOOLS, type PtcAccess } from '@llmindset/hf-mcp';
+import { PTC_TOOLS, type PtcAccessTier } from '@llmindset/hf-mcp';
 import {
 	PTC_BOUQUETS,
 	type PtcBouquet,
@@ -42,7 +42,7 @@ function emptyState() {
 	return {
 		startedAt: new Date().toISOString(),
 		requests: 0,
-		access: { anonymous: 0, authenticated: 0, write: 0 } as Record<PtcAccess, number>,
+		access: { anonymous: 0, authenticated: 0, write: 0 } as Record<PtcAccessTier, number>,
 		bouquets: {
 			ptc: emptyBouquetMetrics(),
 			codemode: emptyBouquetMetrics(),
@@ -87,7 +87,7 @@ function clientEntry(client: Client, bouquet: PtcBouquet, now: string): PtcClien
 /** One MCP request served with a PTC bouquet (`ptc`, `codemode`, or `openaiptc`). */
 export const recordPtcRequest = forward(
 	'ptc.recordRequest',
-	(client: Client, access: PtcAccess, bouquet: PtcBouquet = 'ptc'): void => {
+	(client: Client, access: PtcAccessTier, bouquet: PtcBouquet = 'ptc'): void => {
 		const now = new Date().toISOString();
 		const b = normalizeBouquet(bouquet);
 		const entry = clientEntry(client, b, now);
