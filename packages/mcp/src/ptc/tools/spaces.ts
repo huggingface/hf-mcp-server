@@ -72,7 +72,7 @@ function parseSpaceRef(ref: string): string {
 async function resolveSpace(ref: string, ctx: PtcContext): Promise<SpaceInfo> {
 	const id = parseSpaceRef(ref);
 	const params = new URLSearchParams();
-	for (const field of ['subdomain', 'runtime', 'private', 'sdk']) params.append('expand', field);
+	for (const field of ['subdomain', 'runtime', 'visibility', 'private', 'sdk']) params.append('expand', field);
 	const { data } = await hubFetch(
 		{ path: `/api/spaces/${id.split('/').map(encodeURIComponent).join('/')}`, params, subject: 'Space' },
 		ctx
@@ -81,6 +81,7 @@ async function resolveSpace(ref: string, ctx: PtcContext): Promise<SpaceInfo> {
 		id?: unknown;
 		subdomain?: unknown;
 		private?: unknown;
+		visibility?: unknown;
 		sdk?: unknown;
 		runtime?: { stage?: unknown; hardware?: { current?: unknown; requested?: unknown } };
 	};
@@ -88,7 +89,8 @@ async function resolveSpace(ref: string, ctx: PtcContext): Promise<SpaceInfo> {
 	return {
 		item: repoItem('space', /^[\w.-]+\/[\w.-]+$/.test(canonical) ? canonical : id),
 		subdomain: str(info.subdomain),
-		private: info.private === true,
+		// A protected Space has a private repository but a public app: the app needs no token.
+		private: typeof info.visibility === 'string' ? info.visibility === 'private' : info.private === true,
 		sdk: str(info.sdk),
 		stage: str(info.runtime?.stage),
 		hardware: str(info.runtime?.hardware?.current) ?? str(info.runtime?.hardware?.requested),

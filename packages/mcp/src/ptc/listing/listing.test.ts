@@ -9,7 +9,7 @@ vi.mock('../../network/fetch-profile.js', async (importOriginal) => ({
 	...(await importOriginal<typeof FetchProfileModule>()),
 	fetchWithProfile: catalogFetch,
 }));
-import { callPtcTool, getPtcTool, PtcError, PTC_INSTRUCTIONS, type PtcContext } from '../index.js';
+import { callPtcTool, getPtcTool, PtcError, type PtcContext } from '../index.js';
 
 // Compatibility shims: these tests predate the registry and exercise the four listing tools.
 const PTC_TOOL_IDS = ['hf_models_search', 'hf_datasets_search', 'hf_spaces_list', 'hf_spaces_search'] as const;
@@ -492,6 +492,44 @@ describe('validation rejects unsupported or unrepresentable inputs before HTTP',
 });
 
 describe('normalized typed field mapping and composition', () => {
+	it('reports visibility: Spaces expand it, models and datasets map the private boolean', async () => {
+		const models = mockJson([
+			{ id: 'org/open', private: false },
+			{ id: 'org/closed', private: true },
+		]);
+		const modelPage = await callPtcDiscoveryTool('hf_models_search', { fields: ['visibility'] }, { fetch: models });
+		expect(requestUrl(models).searchParams.getAll('expand')).toEqual(['private']);
+		expect(modelPage.items).toEqual([
+			expect.objectContaining({ id: 'org/open', visibility: 'public' }),
+			expect.objectContaining({ id: 'org/closed', visibility: 'private' }),
+		]);
+		for (const item of modelPage.items as object[]) expect(item).not.toHaveProperty('private');
+
+		const datasets = mockJson([{ id: 'org/data', private: true }]);
+		const datasetPage = await callPtcDiscoveryTool(
+			'hf_datasets_search',
+			{ fields: ['visibility', 'likes'] },
+			{ fetch: datasets }
+		);
+		expect(requestUrl(datasets).searchParams.getAll('expand')).toEqual(['private', 'likes']);
+		expect(datasetPage.items).toEqual([expect.objectContaining({ visibility: 'private' })]);
+
+		// Spaces list visibility by default; a bare private:true may be a protected Space, so it is not mapped.
+		const spaces = mockJson([
+			{ id: 'org/app', visibility: 'protected', private: true },
+			{ id: 'org/old', private: true },
+			{ id: 'org/pub', private: false },
+		]);
+		const spacePage = await callPtcDiscoveryTool('hf_spaces_list', {}, { fetch: spaces });
+		expect(requestUrl(spaces).searchParams.getAll('expand')).toContain('visibility');
+		expect(requestUrl(spaces).searchParams.getAll('expand')).not.toContain('private');
+		expect((spacePage.items as { visibility?: string }[]).map((item) => item.visibility)).toEqual([
+			'protected',
+			undefined,
+			'public',
+		]);
+	});
+
 	it('maps model pipeline, library, safetensors, provider array, config and canonical lineage/linked references', async () => {
 		const result = modelsOutputSchema.parse(
 			await callPtcDiscoveryTool(
@@ -542,6 +580,7 @@ describe('normalized typed field mapping and composition', () => {
 			libraryName: 'transformers',
 			downloads: 0,
 			downloadsAllTime: 42,
+			visibility: 'public',
 			numParameters: 100,
 			safetensors: { total: 100, parameters: { BF16: 100 } },
 			transformersInfo: { autoModel: 'AutoModelForCausalLM', pipelineTag: 'text-generation' },
@@ -853,33 +892,36 @@ describe('real Link pagination and query integrity', () => {
 			expect(end).toMatchObject({ items: [], nextCursor: null, returnedCount: 0 });
 		}
 	);
-	it('blocks the known dotted row-sort cursor instead of silently skipping datasets', async () => {
-		// Real Hub row-sort cursors select numRows:null even after populated rows.
-		// Keep the first page usable without presenting that cursor as safe or exhausted.
-		const fetch = paginated();
+	it('paginates row-sorted datasets with the upstream cursor', async () => {
+		// Upstream #20764 made dotted row-count sort cursors stable, so they are passed through like any other.
+		const first = paginated();
 		const page = datasetsOutputSchema.parse(
-			await callPtcDiscoveryTool('hf_datasets_search', { sort: 'rows', limit: 1 }, { fetch })
+			await callPtcDiscoveryTool('hf_datasets_search', { sort: 'rows', limit: 1 }, { fetch: first })
 		);
-		expect(page.nextCursor).toBeNull();
-		expect(page.completeness).toMatchObject({
-			hasMore: true,
-			reason: 'row_sort_cursor',
-		});
-		// Not truncated: the server instructions are what tell a client this null cursor is blocked paging, not the end.
-		expect(page.completeness.truncated).toBeUndefined();
-		expect(PTC_INSTRUCTIONS).toMatch(/hasMore with null cursor = paging blocked/);
+		expect(requestUrl(first).searchParams.get('sort')).toBe('datasetsServerInfo.numRows');
 		expect(page.items).toHaveLength(1);
-		expect(
-			datasetsOutputSchema.safeParse({
-				...page,
-				completeness: { ...page.completeness, reason: undefined },
-			}).success
-		).toBe(false);
-		fetch.mockClear();
-		await expect(
-			callPtcDiscoveryTool('hf_datasets_search', { sort: 'rows', cursor: 'anything' }, { fetch })
-		).rejects.toThrow('Row-sort pagination is unavailable');
-		expect(fetch).not.toHaveBeenCalled();
+		expect(typeof page.nextCursor).toBe('string');
+		expect(page.completeness).toEqual({ hasMore: true });
+		const second = paginated((url) => url.searchParams.set('cursor', 'second-page'));
+		const next = datasetsOutputSchema.parse(
+			await callPtcDiscoveryTool(
+				'hf_datasets_search',
+				{ sort: 'rows', limit: 1, cursor: page.nextCursor },
+				{ fetch: second }
+			)
+		);
+		expect(requestUrl(second).searchParams.get('cursor')).toBe('upstream+/=opaque');
+		expect(typeof next.nextCursor).toBe('string');
+		const last = mockJson();
+		const end = datasetsOutputSchema.parse(
+			await callPtcDiscoveryTool(
+				'hf_datasets_search',
+				{ sort: 'rows', limit: 1, cursor: next.nextCursor },
+				{ fetch: last }
+			)
+		);
+		expect(requestUrl(last).searchParams.get('sort')).toBe('datasetsServerInfo.numRows');
+		expect(end).toMatchObject({ nextCursor: null, completeness: { hasMore: false } });
 	});
 
 	it('retains ordinary end-of-listing semantics for a row-sorted page with no Link', async () => {

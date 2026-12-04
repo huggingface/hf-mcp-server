@@ -6,8 +6,6 @@ import { z } from 'zod';
 
 /** Why hasMore is true without a continuation, or why truncated is set. */
 const COMPLETENESS_REASONS = [
-	/** The Hub's row-sort cursor can skip datasets: only the first page is safe. */
-	'row_sort_cursor',
 	/** The tool stopped scanning upstream pages for this call; continue with nextCursor. */
 	'page_budget',
 	/** Popularity sorts rank only a window of recent rows. */

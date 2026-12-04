@@ -25,6 +25,8 @@ const HUB_EXPAND: Record<string, string> = {
 	emoji: 'cardData',
 	shortDescription: 'cardData',
 };
+/** Models and datasets expose only the boolean `private`; Spaces expand `visibility` (protected is Spaces-only). */
+const BOOLEAN_VISIBILITY = (field: string): string => (field === 'visibility' ? 'private' : field);
 function any(values: readonly string[]): string {
 	return values.length === 1 ? (values[0] ?? '') : `or:${values.join(',')}`;
 }
@@ -64,7 +66,7 @@ export function modelQuery(v: ModelsInput): URLSearchParams {
 	// else gguf (GGUF-only repositories): an explicit projection, because gguf also carries whole chat templates
 	// (records.ts keeps only gguf.total). Other projections keep their expand list, so their cursors stay valid.
 	const fields = (v.fields?.length ? v.fields : defaultModelFields).flatMap((field) =>
-		field === 'datasets' ? ['tags'] : field === 'numParameters' ? ['safetensors', 'gguf'] : [field]
+		field === 'datasets' ? ['tags'] : field === 'numParameters' ? ['safetensors', 'gguf'] : [BOOLEAN_VISIBILITY(field)]
 	);
 	const params = base(v, fields);
 	const filters = tags(v);
@@ -90,7 +92,7 @@ export function modelQuery(v: ModelsInput): URLSearchParams {
 	return finish(params, filters);
 }
 export function datasetQuery(v: DatasetsInput): URLSearchParams {
-	const params = base(v, v.fields?.length ? v.fields : defaultDatasetFields);
+	const params = base(v, (v.fields?.length ? v.fields : defaultDatasetFields).map(BOOLEAN_VISIBILITY));
 	const filters = tags(v);
 	addFacets(filters, v.taskCategoriesAll, 'task_categories:');
 	addFacets(filters, v.sizeCategoriesAll, 'size_categories:');

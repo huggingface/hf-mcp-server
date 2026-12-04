@@ -93,6 +93,37 @@ describe('hf_repo_info', () => {
 		expect(result.structured.items).toMatchObject([projected]);
 	});
 
+	it('reports visibility for every repository kind and maps the legacy private field', async () => {
+		const fetch = mockFetch((url) => {
+			const keys = url.searchParams.getAll('expand');
+			const pick = (wire: Record<string, unknown>) =>
+				Response.json(Object.fromEntries(Object.entries(wire).filter(([key]) => keys.includes(key))));
+			if (url.pathname === '/api/spaces/org/app') return pick({ visibility: 'protected', private: true });
+			if (url.pathname === '/api/models/org/m') return pick({ private: true });
+			if (url.pathname === '/api/datasets/org/d') return pick({ private: false });
+			if (url.pathname === '/api/buckets/org/bk') return Response.json({ id: 'org/bk', private: true });
+			return undefined;
+		});
+		const result = await call(
+			'hf_repo_info',
+			{
+				repos: ['hf://spaces/org/app', 'hf://models/org/m', 'hf://datasets/org/d', 'hf://buckets/org/bk'],
+				fields: ['private'],
+			},
+			{ fetch }
+		);
+		// Spaces expand visibility (protected is Spaces-only); models and datasets expand the boolean.
+		expect(requested(fetch).map((u) => u.searchParams.getAll('expand'))).toEqual([
+			['visibility'],
+			['private'],
+			['private'],
+			[],
+		]);
+		const items = result.structured.items as Record<string, unknown>[];
+		expect(items.map((item) => item.visibility)).toEqual(['protected', 'private', 'public', 'private']);
+		for (const item of items) expect(item).not.toHaveProperty('private');
+	});
+
 	it('returns the chat template from tokenizer_config (named list) and caps long templates', async () => {
 		const long = 'x'.repeat(20_000);
 		const fetch = mockFetch((url) => {

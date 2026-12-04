@@ -429,6 +429,13 @@ const createInput = z
 			.max(16)
 			.default('1h')
 			.describe('Idle lifetime, e.g. 30m or 2h (max 24h; billed while running).'),
+		schedulingTimeoutSeconds: z
+			.number()
+			.int()
+			.min(5)
+			.max(86_400)
+			.default(600)
+			.describe('Max queue wait in seconds before failing (5-86400; default 600).'),
 		name: z
 			.string()
 			.regex(/^[A-Za-z0-9][A-Za-z0-9-]{0,62}$/)
@@ -480,6 +487,8 @@ const statusOutput = z
 		createdAt: z.string().nullable(),
 		// Idle lifetime requested at creation.
 		idleLifetimeSeconds: z.number().nullable(),
+		// Max queue wait for hardware before the job fails, when the Hub reports it.
+		schedulingTimeoutSeconds: z.number().nullable(),
 		volumes: z.array(volumeSchema),
 		processes: z
 			.object({
@@ -686,7 +695,16 @@ export function createSandboxTools(deps: SandboxDeps = {}): readonly PtcTool[] {
 						(error instanceof Error ? error.message : 'invalid volume').slice(0, 300)
 					);
 				}
-				const args = ['--image', input.image, '--flavor', input.flavor, '--timeout', input.lifetime];
+				const args = [
+					'--image',
+					input.image,
+					'--flavor',
+					input.flavor,
+					'--timeout',
+					input.lifetime,
+					'--scheduling-timeout',
+					String(input.schedulingTimeoutSeconds),
+				];
 				if (input.name) args.push('--name', input.name);
 				if (input.namespace) args.push('--namespace', input.namespace);
 				if (input.resourceGroupId) args.push('--resource-group-id', input.resourceGroupId);
@@ -768,6 +786,7 @@ export function createSandboxTools(deps: SandboxDeps = {}): readonly PtcTool[] {
 					image: job?.dockerImage ?? null,
 					createdAt: job?.createdAt ?? null,
 					idleLifetimeSeconds: Number.isFinite(idle) ? idle : null,
+					schedulingTimeoutSeconds: status.scheduling_timeout_seconds,
 					volumes: status.volumes.map(volumeRecord),
 					processes: {
 						items,

@@ -54,6 +54,7 @@ export function toHfJobOutput(
 		environment_variable_names: Object.keys(job.environment ?? {}).sort(),
 		secret_names: secretNames(job.secrets),
 		flavor: job.flavor,
+		...(typeof job.arch === 'string' ? { arch: job.arch } : {}),
 		status: {
 			stage: job.status.stage,
 			...(job.status.message !== undefined
@@ -68,6 +69,9 @@ export function toHfJobOutput(
 			? { labels: Object.fromEntries(Object.entries(job.labels).map(([key, value]) => [key, redact(value)])) }
 			: {}),
 		...(job.timeout !== undefined ? { timeout_seconds: job.timeout } : {}),
+		...(typeof job.schedulingTimeoutSeconds === 'number'
+			? { scheduling_timeout_seconds: job.schedulingTimeoutSeconds }
+			: {}),
 	};
 }
 
@@ -93,7 +97,11 @@ export function toHfScheduledJobOutput(
 			environment_variable_names: Object.keys(job.jobSpec.environment ?? {}).sort(),
 			secret_names: secretNames(job.jobSpec.secrets),
 			flavor: job.jobSpec.flavor,
+			...(typeof job.jobSpec.arch === 'string' ? { arch: job.jobSpec.arch } : {}),
 			...(scheduledTimeout(job) !== undefined ? { timeout_seconds: scheduledTimeout(job) } : {}),
+			...(typeof job.jobSpec.schedulingTimeoutSeconds === 'number'
+				? { scheduling_timeout_seconds: job.jobSpec.schedulingTimeoutSeconds }
+				: {}),
 			...(job.jobSpec.volumes
 				? {
 						volumes: job.jobSpec.volumes.map((volume) => ({

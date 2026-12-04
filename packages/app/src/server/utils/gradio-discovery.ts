@@ -158,6 +158,7 @@ async function fetchSpaceMetadata(
 			id: string;
 			subdomain?: string;
 			private?: boolean;
+			visibility?: string;
 			sdk?: string;
 			runtime?: { stage?: string; hardware?: string };
 		};
@@ -176,7 +177,8 @@ async function fetchSpaceMetadata(
 			name: spaceName,
 			subdomain: info.subdomain,
 			emoji: '🔧', // Default emoji, can be overridden
-			private: info.private || false,
+			// A protected Space has a private repository but a public app: safe to cache and fetch schema anonymously.
+			private: typeof info.visibility === 'string' ? info.visibility === 'private' : Boolean(info.private),
 			sdk: info.sdk || 'gradio',
 			runtime: info.runtime,
 			etag: newEtag,

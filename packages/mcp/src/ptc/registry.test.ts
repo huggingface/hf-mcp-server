@@ -43,7 +43,7 @@ describe('PTC registry', () => {
 	});
 
 	it('states the completeness rules output schemas no longer repeat per field', () => {
-		// Blocked paging (hf_datasets_search row_sort_cursor: nextCursor null, hasMore true, no truncated) must
+		// Blocked pagination (e.g. items_cap, ranking_window) reports hasMore: true with nextCursor: null; it must
 		// not read as the end of the list; truncated means a continuation will never return the rest.
 		const [, completeness = ''] = PTC_INSTRUCTIONS.split('completeness:');
 		expect(completeness).toMatch(/\bhasMore with null cursor = paging blocked\b/);

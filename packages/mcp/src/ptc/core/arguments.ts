@@ -123,6 +123,8 @@ const ALIASES: Record<string, readonly AliasSpec[]> = {
 	catalog: ['kind'],
 	submittedBy: ['submitter'],
 	flavor: ['hardware'],
+	arch: ['architecture', 'cpu_arch'],
+	schedulingTimeoutSeconds: ['schedulingTimeout', 'pendingTimeout'],
 	includePrs: ['include_pull_requests'],
 };
 const ALIAS_INDEX = new Map(Object.entries(ALIASES).map(([canonical, specs]) => [looseName(canonical), specs]));
@@ -244,6 +246,7 @@ const VALUE_ALIASES: Record<string, readonly string[]> = {
 	totalfiles: ['numFiles'],
 	trainingdatasets: ['datasets'],
 	carddata: ['title', 'emoji', 'shortDescription'],
+	private: ['visibility'],
 };
 
 /**
@@ -400,6 +403,18 @@ export function normalizePtcArguments(input: z.ZodObject, raw: unknown): unknown
 		delete args[alias];
 		changed = true;
 	}
+	// Legacy boolean `private` for tools whose visibility argument replaced it (e.g. hf_repo_create).
+	if ('visibility' in shape && !('private' in shape) && 'private' in args) {
+		if (args.visibility !== undefined) {
+			throw new PtcError('INVALID_ARGUMENT', 'pass visibility, not both visibility and private.');
+		}
+		if (typeof args.private === 'boolean') {
+			args.visibility = args.private ? 'private' : 'public';
+			delete args.private;
+			changed = true;
+		}
+	}
+
 	// repo_type next to an already-named repository argument, for a tool without kind.
 	if (qualifyKind && args.repo_type !== undefined) {
 		const target = REPO_ARGS.find((key) => key in shape && args[key] !== undefined);

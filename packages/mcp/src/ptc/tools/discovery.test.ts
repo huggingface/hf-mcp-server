@@ -1,4 +1,5 @@
 import { describe, expect, it, vi } from 'vitest';
+import { sealCursor } from '../core/hub-http.js';
 import { callPtcTool, type PtcContext } from '../core/tool.js';
 import { DISCOVERY_TOOLS } from './discovery.js';
 
@@ -287,7 +288,7 @@ describe('discovery tools', () => {
 		});
 	});
 
-	it('hf_hardware_flavors normalizes both catalogs', async () => {
+	it('hf_hardware_flavors normalizes both catalogs, availability and arch', async () => {
 		const { ctx, urls } = mockCtx({
 			'/api/jobs/hardware': [
 				{
@@ -300,14 +301,18 @@ describe('discovery tools', () => {
 					unitCostMicroUSD: 16667,
 					unitCostUSD: 0.016667,
 					unitLabel: 'minute',
+					availability: 'low',
 				},
 				{ name: 'cpu-basic', accelerator: null },
 			],
+			'/api/spaces/hardware': [{ name: 'zero-a10g', accelerator: null }],
 		});
 		const { structured } = await callPtcTool(tool('hf_hardware_flavors'), {}, ctx);
 		expect(urls[0]?.pathname).toBe('/api/jobs/hardware');
+		expect(urls[0]?.search).toBe('');
 		expect(structured).toEqual({
 			scope: 'jobs',
+			arch: 'amd64',
 			returnedCount: 2,
 			items: [
 				{
@@ -319,10 +324,26 @@ describe('discovery tools', () => {
 					accelerator: { type: 'gpu', model: 'A10G', manufacturer: 'Nvidia', quantity: '1', vram: '24 GB' },
 					unitCostUsd: 0.016667,
 					unitLabel: 'minute',
+					availability: 'low',
 				},
 				{ id: 'cpu-basic', accelerator: null },
 			],
 		});
+
+		const arm = await callPtcTool(tool('hf_hardware_flavors'), { architecture: 'arm64' }, ctx);
+		expect(urls[1]?.searchParams.get('arch')).toBe('arm64');
+		expect(arm.structured.arch).toBe('arm64');
+
+		const spaces = await callPtcTool(tool('hf_hardware_flavors'), { scope: 'spaces' }, ctx);
+		expect(spaces.structured).toEqual({
+			scope: 'spaces',
+			returnedCount: 1,
+			items: [{ id: 'zero-a10g', accelerator: null }],
+		});
+
+		await expect(
+			callPtcTool(tool('hf_hardware_flavors'), { scope: 'spaces', arch: 'arm64' }, ctx)
+		).rejects.toMatchObject({ code: 'INVALID_ARGUMENT' });
 	});
 
 	it('hf_buckets_list escapes the search and truncates locally', async () => {
@@ -337,7 +358,9 @@ describe('discovery tools', () => {
 		expect(structured).toMatchObject({
 			returnedCount: 1,
 			nextCursor: null,
-			items: [{ kind: 'bucket', id: 'acme/a.b', uri: 'hf://buckets/acme/a.b', size: 8, numFiles: 1 }],
+			items: [
+				{ kind: 'bucket', id: 'acme/a.b', uri: 'hf://buckets/acme/a.b', visibility: 'public', size: 8, numFiles: 1 },
+			],
 			completeness: { hasMore: true, reason: 'items_cap' },
 		});
 		expect((structured.completeness as { hint?: string }).hint).toContain('narrow with query');
@@ -374,6 +397,80 @@ describe('discovery tools', () => {
 			completeness: { hasMore: true, publicOnly: true, estimatedTotal: 120 },
 		});
 		expect(structured.nextCursor).toEqual(expect.any(String));
+	});
+
+	describe('hf_repo_fulltext_search 1,000-hit window', () => {
+		/** Full chunks (or `remaining` hits in total) with a fixed estimate; records [skip, limit] per call. */
+		function fulltextFetch(estimatedTotalHits: number, remaining = Infinity) {
+			const calls: [string | null, string | null][] = [];
+			const fetch = vi.fn<typeof globalThis.fetch>((input) => {
+				const url = new URL(typeof input === 'string' ? input : input instanceof URL ? input.href : input.url);
+				calls.push([url.searchParams.get('skip'), url.searchParams.get('limit')]);
+				const skip = Number(url.searchParams.get('skip') ?? '0');
+				const length = Math.max(0, Math.min(Number(url.searchParams.get('limit')), remaining - skip));
+				const hits = Array.from({ length }, (_, idx) => ({
+					name: `org/repo-${String(skip + idx)}`,
+					type: 'model',
+					fileName: 'README.md',
+				}));
+				return Promise.resolve(Response.json({ hits, estimatedTotalHits }));
+			});
+			return { fetch, calls };
+		}
+		const cursorAt = (skip: number, limit: number) =>
+			sealCursor(['hf_repo_fulltext_search', 'q', [], [], [], limit], {}, String(skip));
+
+		it('stops at the cap and reports it as truncated, not as a continuation', async () => {
+			const { fetch, calls } = fulltextFetch(5000);
+			const { structured } = await callPtcTool(
+				tool('hf_repo_fulltext_search'),
+				{ query: 'q', limit: 50, cursor: cursorAt(975, 50) },
+				{ fetch }
+			);
+			expect(calls).toEqual([['975', '25']]);
+			expect(structured.returnedCount).toBe(25);
+			expect(structured.nextCursor).toBeNull();
+			expect(structured.completeness).toEqual({
+				hasMore: true,
+				truncated: true,
+				reason: 'items_cap',
+				hint: 'Full-text search is capped at 1,000 hits per query; narrow query, kindsAny, authorsAny or idsAny.',
+				publicOnly: true,
+				estimatedTotal: 5000,
+			});
+		});
+
+		it('clamps the last chunk so skip + limit never passes 1,000', async () => {
+			const { fetch, calls } = fulltextFetch(5000);
+			const { structured } = await callPtcTool(
+				tool('hf_repo_fulltext_search'),
+				{ query: 'q', limit: 50, cursor: cursorAt(990, 50) },
+				{ fetch }
+			);
+			expect(calls).toEqual([['990', '10']]);
+			expect(structured).toMatchObject({ returnedCount: 10, nextCursor: null, completeness: { truncated: true } });
+		});
+
+		it('ends normally on a short chunk before the cap', async () => {
+			const { fetch, calls } = fulltextFetch(5000, 960);
+			const { structured } = await callPtcTool(
+				tool('hf_repo_fulltext_search'),
+				{ query: 'q', limit: 50, cursor: cursorAt(950, 50) },
+				{ fetch }
+			);
+			expect(calls).toEqual([['950', '25']]);
+			expect(structured.returnedCount).toBe(10);
+			expect(structured.nextCursor).toBeNull();
+			expect(structured.completeness).toEqual({ hasMore: false, publicOnly: true, estimatedTotal: 5000 });
+		});
+
+		it('rejects a cursor outside the window without calling upstream', async () => {
+			const { fetch } = fulltextFetch(5000);
+			await expect(
+				callPtcTool(tool('hf_repo_fulltext_search'), { query: 'q', limit: 50, cursor: cursorAt(1000, 50) }, { fetch })
+			).rejects.toMatchObject({ code: 'INVALID_CURSOR' });
+			expect(fetch).not.toHaveBeenCalled();
+		});
 	});
 
 	it('maps upstream failures to sanitized errors', async () => {

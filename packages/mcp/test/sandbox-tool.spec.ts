@@ -1,5 +1,6 @@
 import { beforeEach, describe, expect, it, vi } from 'vitest';
 import {
+	DEFAULT_SANDBOX_SCHEDULING_TIMEOUT_SECONDS,
 	HF_SANDBOX_TOOL_CONFIG,
 	HF_SANDBOX_EXEC_TOOL_CONFIG,
 	HF_SANDBOX_FS_TOOL_CONFIG,
@@ -159,6 +160,8 @@ describe('HfSandboxTool', () => {
 		const [jobSpec, namespace] = vi.mocked(jobsClient.runJob).mock.calls[0] as [JobSpec, string];
 		expect(namespace).toBe('evalstate');
 		expect(jobSpec.expose).toEqual({ ports: [49983] });
+		expect(jobSpec.schedulingTimeoutSeconds).toBe(DEFAULT_SANDBOX_SCHEDULING_TIMEOUT_SECONDS);
+		expect(DEFAULT_SANDBOX_SCHEDULING_TIMEOUT_SECONDS).toBe(600);
 		expect(jobSpec.labels).toMatchObject({
 			'hf-sandbox': '1',
 			'hf-sandbox-mode': 'dedicated',
@@ -219,6 +222,23 @@ describe('HfSandboxTool', () => {
 			expect.objectContaining({ resourceGroupId: '65f000000000000000000001' }),
 			'acme'
 		);
+	});
+
+	it('sends a custom --scheduling-timeout as integer seconds and rejects out-of-range values', async () => {
+		const jobsClient = createJobsClient();
+		const tool = new HfSandboxTool('hf-token', true, 'evalstate', jobsClient, createRpcClient());
+
+		await tool.run({ cmd: 'create', args: ['--scheduling-timeout', '3m'] });
+		await tool.run({ cmd: 'create', args: ['--scheduling-timeout', '45'] });
+		const specs = vi.mocked(jobsClient.runJob).mock.calls.map(([spec]) => spec.schedulingTimeoutSeconds);
+		expect(specs).toEqual([180, 45]);
+
+		for (const value of ['4', '25h', 'soon']) {
+			await expect(tool.run({ cmd: 'create', args: ['--scheduling-timeout', value] })).rejects.toThrow(
+				/^Invalid timeout format/
+			);
+		}
+		expect(jobsClient.runJob).toHaveBeenCalledTimes(2);
 	});
 
 	it('requires an organization namespace with a resource group', async () => {
@@ -320,7 +340,10 @@ describe('HfSandboxTool', () => {
 	it('returns job status plus best-effort sandbox health with a single job fetch', async () => {
 		const jobsClient = createJobsClient();
 		vi.mocked(jobsClient.getJob).mockResolvedValueOnce(
-			createJobInfo({ environment: { MCP_SANDBOX_VOLUMES: JSON.stringify(STORED_VOLUMES) } })
+			createJobInfo({
+				environment: { MCP_SANDBOX_VOLUMES: JSON.stringify(STORED_VOLUMES) },
+				schedulingTimeoutSeconds: 600,
+			})
 		);
 		const tool = new HfSandboxTool('hf-token', true, 'evalstate', jobsClient, createRpcClient());
 
@@ -332,8 +355,10 @@ describe('HfSandboxTool', () => {
 			job_id: '6a2bfe87871c005b5352b2d1',
 			status: { stage: 'RUNNING' },
 			health: { ok: true },
+			scheduling_timeout_seconds: 600,
 			volumes: STORED_VOLUMES,
 		});
+		expect(formatSandboxMarkdown(result)).toContain('Scheduling timeout: 600s');
 		expect(jobsClient.getJob).toHaveBeenCalledOnce();
 		expect(jobsClient.getJob).toHaveBeenCalledWith('6a2bfe87871c005b5352b2d1', 'evalstate');
 	});
@@ -345,7 +370,10 @@ describe('HfSandboxTool', () => {
 
 		const result = await tool.run({ cmd: 'status', args: [HANDLE] });
 
-		expect(result).toMatchObject({ health: { ok: true, status: 'ok', version: '1.2.3' } });
+		expect(result).toMatchObject({
+			health: { ok: true, status: 'ok', version: '1.2.3' },
+			scheduling_timeout_seconds: null,
+		});
 	});
 
 	it('terminates the backing job', async () => {
