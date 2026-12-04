@@ -128,6 +128,73 @@ describe('hf_job_run', () => {
 		expect(text).not.toContain('sekrit-env-value');
 	});
 
+	it('forwards arch on run and schedule and surfaces it in job records', async () => {
+		const { fetch, calls } = router([
+			{ method: 'POST', path: '/api/jobs/alice', body: job({ arch: 'arm64' }) },
+			{
+				method: 'POST',
+				path: '/api/scheduled-jobs/alice',
+				body: scheduled({ jobSpec: { ...scheduled().jobSpec, arch: 'arm64' } }),
+			},
+		]);
+		const run = await callPtcTool(
+			tool('hf_job_run'),
+			{ command: ['uname', '-m'], architecture: 'arm64', waitSeconds: 0 },
+			{ ...ctxBase, fetch }
+		);
+		expect((calls[0]?.body as Record<string, unknown>).arch).toBe('arm64');
+		expect(run.structured).toMatchObject({ job: { arch: 'arm64' } });
+
+		const sched = await callPtcTool(
+			tool('hf_job_schedule'),
+			{ schedule: '@daily', command: ['uname', '-m'], arch: 'arm64' },
+			{ ...ctxBase, fetch }
+		);
+		expect(((calls[1]?.body as Record<string, unknown>).jobSpec as Record<string, unknown>).arch).toBe('arm64');
+		expect(sched.structured).toMatchObject({ scheduledJob: { jobSpec: { arch: 'arm64' } } });
+	});
+
+	it('forwards schedulingTimeoutSeconds on run and schedule and surfaces it in job records', async () => {
+		const { fetch, calls } = router([
+			{ method: 'POST', path: '/api/jobs/alice', body: job({ schedulingTimeoutSeconds: 120 }) },
+			{
+				method: 'POST',
+				path: '/api/scheduled-jobs/alice',
+				body: scheduled({ jobSpec: { ...scheduled().jobSpec, schedulingTimeoutSeconds: 300 } }),
+			},
+		]);
+		const run = await callPtcTool(
+			tool('hf_job_run'),
+			{ command: ['ls'], schedulingTimeout: 120, waitSeconds: 0 },
+			{ ...ctxBase, fetch }
+		);
+		expect((calls[0]?.body as Record<string, unknown>).schedulingTimeoutSeconds).toBe(120);
+		expect(run.structured).toMatchObject({ job: { schedulingTimeoutSeconds: 120 } });
+
+		const sched = await callPtcTool(
+			tool('hf_job_schedule'),
+			{ schedule: '@daily', command: ['ls'], schedulingTimeoutSeconds: 300 },
+			{ ...ctxBase, fetch }
+		);
+		expect(
+			((calls[1]?.body as Record<string, unknown>).jobSpec as Record<string, unknown>).schedulingTimeoutSeconds
+		).toBe(300);
+		expect(sched.structured).toMatchObject({ scheduledJob: { jobSpec: { schedulingTimeoutSeconds: 300 } } });
+	});
+
+	it('omits schedulingTimeoutSeconds by default and rejects out-of-range values', async () => {
+		const { fetch, calls } = router([{ method: 'POST', path: '/api/jobs/alice', body: job() }]);
+		const run = await callPtcTool(tool('hf_job_run'), { command: ['ls'] }, { ...ctxBase, fetch });
+		expect(calls[0]?.body).not.toHaveProperty('schedulingTimeoutSeconds');
+		expect(run.structured).not.toHaveProperty('job.schedulingTimeoutSeconds');
+		for (const schedulingTimeoutSeconds of [4, 86_401, 30.5]) {
+			await expect(
+				callPtcTool(tool('hf_job_run'), { command: ['ls'], schedulingTimeoutSeconds }, { ...ctxBase, fetch })
+			).rejects.toMatchObject({ code: 'INVALID_ARGUMENT' });
+		}
+		expect(calls).toHaveLength(1);
+	});
+
 	it('runs a command in a Space image and follows logs when waitSeconds is set', async () => {
 		const { fetch, calls } = router([
 			{ method: 'POST', path: '/api/jobs/acme', body: job({ owner: { id: 'o', name: 'acme' } }) },

@@ -23,7 +23,7 @@ interface SpaceMetadata {
 }
 
 export async function fetchSpaceMetadata(spaceName: string, hfToken?: string): Promise<SpaceMetadata> {
-	const url = `https://huggingface.co/api/spaces/${spaceName}`;
+	const url = `https://huggingface.co/api/spaces/${spaceName}?expand=subdomain&expand=private&expand=visibility`;
 	const headers: Record<string, string> = {};
 
 	if (hfToken) {
@@ -44,6 +44,7 @@ export async function fetchSpaceMetadata(spaceName: string, hfToken?: string): P
 	const info = (await response.json()) as {
 		subdomain?: string;
 		private?: boolean;
+		visibility?: string;
 	};
 
 	if (!info.subdomain) {
@@ -52,7 +53,8 @@ export async function fetchSpaceMetadata(spaceName: string, hfToken?: string): P
 
 	return {
 		subdomain: info.subdomain,
-		private: info.private || false,
+		// A protected Space has a private repository but a public app: its schema needs no token.
+		private: typeof info.visibility === 'string' ? info.visibility === 'private' : Boolean(info.private),
 	};
 }
 

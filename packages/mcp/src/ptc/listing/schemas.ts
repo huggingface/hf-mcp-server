@@ -178,7 +178,7 @@ const commonFields = [
 	'createdAt',
 	'lastModified',
 	'likes',
-	'private',
+	'visibility',
 	'disabled',
 	'sha',
 	'tags',
@@ -249,6 +249,7 @@ export const defaultSpaceFields = [
 	'createdAt',
 	'lastModified',
 	'likes',
+	'visibility',
 	'sdk',
 	'runtime',
 	'models',
@@ -360,7 +361,7 @@ export const datasetsInputSchema = z
 		sort: z
 			.enum([...commonSorts, 'downloads', 'numRows', 'mainSize'])
 			.default('trendingScore')
-			.describe('Sort key; numRows returns the first page only (no cursor).'),
+			.describe('Sort key.'),
 		fields: z.array(z.enum(datasetFields)).max(50).optional().describe(fieldDescription),
 		gated: z.boolean().optional(),
 		taskCategoriesAll: facets.describe('AND of task categories, e.g. text-classification.'),
@@ -378,14 +379,6 @@ export const datasetsInputSchema = z
 	.strict()
 	.superRefine((v, ctx) => {
 		checkSort(v, ctx);
-		if (v.sort === 'numRows' && v.cursor) {
-			ctx.addIssue({
-				code: 'custom',
-				path: ['cursor'],
-				message:
-					'Row-sort pagination is unavailable because upstream cursors skip datasets. Omit cursor for a bounded first page or choose another sort.',
-			});
-		}
 	});
 export const spacesListInputSchema = z
 	.object({

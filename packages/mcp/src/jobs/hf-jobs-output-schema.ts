@@ -52,12 +52,14 @@ export const HF_JOB_OUTPUT_SCHEMA = z.strictObject({
 	environment_variable_names: z.array(z.string()),
 	secret_names: z.array(z.string()),
 	flavor: z.string(),
+	arch: z.string().optional(),
 	status: jobStatusSchema,
 	owner: ownerSchema,
 	created_by: ownerSchema.optional(),
 	tags: z.array(z.string()).optional(),
 	labels: z.record(z.string(), z.string()).optional(),
 	timeout_seconds: z.number().optional(),
+	scheduling_timeout_seconds: z.number().optional(),
 });
 
 export const HF_SCHEDULED_JOB_OUTPUT_SCHEMA = z.strictObject({
@@ -76,7 +78,9 @@ export const HF_SCHEDULED_JOB_OUTPUT_SCHEMA = z.strictObject({
 		environment_variable_names: z.array(z.string()),
 		secret_names: z.array(z.string()),
 		flavor: z.string(),
+		arch: z.string().optional(),
 		timeout_seconds: z.number().optional(),
+		scheduling_timeout_seconds: z.number().optional(),
 		volumes: z.array(volumeSchema).optional(),
 		labels: z.record(z.string(), z.string()).optional(),
 		exposed_ports: z.array(z.number().int()).optional(),

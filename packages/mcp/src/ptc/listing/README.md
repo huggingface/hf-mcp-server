@@ -64,8 +64,13 @@ Defaults (no `tags`; request `fields: ["tags"]` for them):
   `gated`, `pipelineTag`, `libraryName`;
 - datasets: `author`, `createdAt`, `lastModified`, `likes`, `downloads`,
   `gated`, `mainSize`;
-- Spaces: `title`, `emoji`, `shortDescription`, `author`, `createdAt`, `lastModified`, `likes`, `sdk`,
-  `runtime`, `models`, `datasets`.
+- Spaces: `title`, `emoji`, `shortDescription`, `author`, `createdAt`, `lastModified`, `likes`,
+  `visibility`, `sdk`, `runtime`, `models`, `datasets`.
+
+`visibility` is `public`, `private` or (Spaces only) `protected`: a private repository
+whose app is public. Spaces expand the Hub's `visibility`; models and datasets expand
+the Hub's `private` boolean, which maps losslessly because they are never protected.
+A Space row carrying only `private: true` may be protected, so it is left unmapped.
 
 Closed vocabularies (`providersAny`, `appsAny`, `stagesAny`, semantic
 `category`) are advertised as enums, like every other closed vocabulary: their
@@ -102,13 +107,9 @@ Redirects are not followed, including same-host redirects.
 lead to an empty page. `completeness.hasMore` normally reports this Link condition,
 not a snapshot or global completeness guarantee.
 
-**Dataset row-count sort is first-page only.** Live verification confirmed that
-upstream dotted-field cursors skip matching datasets. Supplied cursors with
-`sort: "numRows"` are rejected. When withholding an upstream row-sort continuation,
-the result has `nextCursor: null`, `completeness.hasMore: true` and
-`completeness.reason: "row_sort_cursor"`.
-This means blocked, NOT exhausted. Narrow the filters, increase the first-page
-limit (up to 100), or choose a different sort. No alternative cursor is fabricated.
+Dataset row-count sort (`sort: "numRows"`) paginates like any other sort: upstream
+#20764 fixed the dotted-field cursors that used to skip datasets, so the upstream
+continuation is passed through unchanged.
 
 `hf_spaces_search` uses the unpaginated semantic endpoint. Only query,
 category, repeated SDK and OR-tag filters and include-non-running are sent.

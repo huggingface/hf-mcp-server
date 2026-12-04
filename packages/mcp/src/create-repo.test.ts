@@ -47,7 +47,6 @@ describe('CreateRepoTool', () => {
 		expect(createRepo).toHaveBeenCalledWith({
 			accessToken: 'token',
 			repo: { name: 'alice/example-model', type: 'model' },
-			private: undefined,
 		});
 		expect(result).toEqual({
 			action: 'created',
@@ -69,7 +68,7 @@ describe('CreateRepoTool', () => {
 		expect(createRepo).toHaveBeenCalledWith({
 			accessToken: 'token',
 			repo: { name: 'alice/example-dataset', type: 'dataset' },
-			private: true,
+			visibility: 'private',
 		});
 	});
 
@@ -87,7 +86,7 @@ describe('CreateRepoTool', () => {
 		expect(createRepo).toHaveBeenCalledWith({
 			accessToken: 'token',
 			repo: { name: 'alice/example-bucket', type: 'bucket' },
-			private: true,
+			visibility: 'private',
 		});
 		expect(result).toMatchObject({
 			action: 'created',
@@ -112,7 +111,6 @@ describe('CreateRepoTool', () => {
 		expect(createRepo).toHaveBeenCalledWith({
 			accessToken: 'token',
 			repo: { name: 'alice/demo', type: 'space' },
-			private: undefined,
 			sdk: 'gradio',
 		});
 	});
@@ -136,7 +134,7 @@ describe('CreateRepoTool', () => {
 		expect(createRepo).toHaveBeenCalledWith({
 			accessToken: 'token',
 			repo: { name: 'alice/demo', type: 'space' },
-			private: true,
+			visibility: 'private',
 			sdk: 'gradio',
 			hardware: 'zero-a10g',
 		});
@@ -161,7 +159,6 @@ describe('CreateRepoTool', () => {
 		expect(createRepo).toHaveBeenLastCalledWith({
 			accessToken: 'token',
 			repo: { name: 'alice/demo', type: 'space' },
-			private: undefined,
 			sdk: 'gradio',
 			hardware: 'zero-a10g',
 		});
@@ -351,7 +348,6 @@ describe('CreateRepoTool', () => {
 		expect(createRepo).toHaveBeenLastCalledWith({
 			accessToken: 'token',
 			repo: { name: 'alice/demo', type: 'space' },
-			private: undefined,
 			hardware: 'future-gpu-x16',
 		});
 	});
@@ -372,6 +368,65 @@ describe('CreateRepoTool', () => {
 				hardware: 't4-small',
 			})
 		).rejects.toThrow('hardware is only valid for Space repositories');
+		expect(createRepo).not.toHaveBeenCalled();
+		expect(fetchWithProfile).not.toHaveBeenCalled();
+	});
+
+	it('sends visibility on create, bucket create, and duplicate', async () => {
+		const tool = new CreateRepoTool('token');
+
+		await tool.create({ uri: 'hf://spaces/alice/demo', visibility: 'protected' });
+		expect(createRepo).toHaveBeenLastCalledWith({
+			accessToken: 'token',
+			repo: { name: 'alice/demo', type: 'space' },
+			visibility: 'protected',
+		});
+
+		await tool.create({ uri: 'hf://buckets/alice/bucket', visibility: 'public' });
+		expect(createRepo).toHaveBeenLastCalledWith({
+			accessToken: 'token',
+			repo: { name: 'alice/bucket', type: 'bucket' },
+			visibility: 'public',
+		});
+
+		vi.mocked(fetchWithProfile).mockResolvedValueOnce({
+			response: jsonResponse({ url: 'https://huggingface.co/spaces/alice/demo-copy' }),
+			finalUrl: new URL('https://huggingface.co/api/spaces/source/demo/duplicate'),
+			redirectsFollowed: 0,
+		});
+		await tool.create({
+			uri: 'hf://spaces/alice/demo-copy',
+			source_uri: 'hf://spaces/source/demo',
+			visibility: 'protected',
+		});
+		expect(vi.mocked(fetchWithProfile).mock.calls[0]?.[2]?.requestInit?.body).toBe(
+			JSON.stringify({ repository: 'alice/demo-copy', visibility: 'protected' })
+		);
+	});
+
+	it('omits visibility so the Hub applies the owner default', async () => {
+		await new CreateRepoTool('token').create({ uri: 'hf://models/alice/m' });
+		const call = vi.mocked(createRepo).mock.lastCall?.[0];
+		expect(call).not.toHaveProperty('visibility');
+		expect(call).not.toHaveProperty('private');
+	});
+
+	it('rejects conflicting or unsupported visibility before calling the Hub', async () => {
+		const tool = new CreateRepoTool('token');
+
+		await expect(tool.create({ uri: 'hf://models/alice/m', visibility: 'private', private: true })).rejects.toThrow(
+			'Set either visibility or private, not both.'
+		);
+		await expect(tool.create({ uri: 'hf://models/alice/m', visibility: 'protected' })).rejects.toThrow(
+			'visibility "protected" is only supported for Space repositories.'
+		);
+		await expect(
+			tool.create({
+				uri: 'hf://datasets/alice/data-copy',
+				source_uri: 'hf://datasets/source/data',
+				visibility: 'protected',
+			})
+		).rejects.toThrow('visibility "protected" is only supported for Space repositories.');
 		expect(createRepo).not.toHaveBeenCalled();
 		expect(fetchWithProfile).not.toHaveBeenCalled();
 	});

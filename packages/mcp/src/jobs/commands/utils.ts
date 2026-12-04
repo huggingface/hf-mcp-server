@@ -1,6 +1,6 @@
 import { posix } from 'node:path';
 import { jobSubmissionLabelsSchema } from '../types.js';
-import type { JobSpec, JobVolume, JobVolumeType } from '../types.js';
+import type { JobArch, JobSpec, JobVolume, JobVolumeType } from '../types.js';
 import { parse as parseShellArgs } from 'shell-quote';
 
 interface EnvToken {
@@ -115,6 +115,27 @@ export function parseTimeout(timeout: string): number {
 		throw new Error(`Invalid timeout format: "${timeout}". Use format like "5m", "2h", "30s", or plain seconds.`);
 	}
 	return Math.floor(parseFloat(match[1]) * multiplier);
+}
+
+const MIN_SCHEDULING_TIMEOUT_SECONDS = 5;
+const MAX_SCHEDULING_TIMEOUT_SECONDS = 86_400;
+
+/**
+ * Parse a scheduling (queue wait) timeout given as seconds or a duration string like "5m".
+ * The Jobs API accepts integers between 5 and 86400 seconds.
+ */
+export function parseSchedulingTimeout(value: string | number): number {
+	if (typeof value === 'number') {
+		if (!Number.isInteger(value) || value < MIN_SCHEDULING_TIMEOUT_SECONDS || value > MAX_SCHEDULING_TIMEOUT_SECONDS) {
+			throw new Error('schedulingTimeoutSeconds must be an integer between 5 and 86400 seconds.');
+		}
+		return value;
+	}
+	const seconds = parseTimeout(value);
+	if (seconds < MIN_SCHEDULING_TIMEOUT_SECONDS || seconds > MAX_SCHEDULING_TIMEOUT_SECONDS) {
+		throw new Error('Invalid timeout format: scheduling timeout must be between 5 and 86400 seconds.');
+	}
+	return seconds;
 }
 
 /**
@@ -380,9 +401,11 @@ export function createJobSpec(args: {
 	image: string;
 	command: string | string[];
 	flavor?: string;
+	arch?: JobArch;
 	env?: Record<string, string>;
 	secrets?: Record<string, string>;
 	timeout?: string;
+	schedulingTimeout?: string | number;
 	hfToken?: string;
 	volumes?: string[];
 	resourceGroupId?: string;
@@ -402,6 +425,8 @@ export function createJobSpec(args: {
 	const imageSource = parseImageSource(args.image);
 	const { command, arguments: cmdArgs } = parseCommand(args.command);
 	const timeoutSeconds = args.timeout ? parseTimeout(args.timeout) : undefined;
+	const schedulingTimeoutSeconds =
+		args.schedulingTimeout !== undefined ? parseSchedulingTimeout(args.schedulingTimeout) : undefined;
 	const environment = transformEnvMap(args.env, args.hfToken) || {};
 	const secrets = transformEnvMap(args.secrets, args.hfToken) || {};
 	const volumes = parseVolumes(args.volumes);
@@ -411,9 +436,11 @@ export function createJobSpec(args: {
 		command,
 		arguments: cmdArgs,
 		flavor: args.flavor || 'cpu-basic',
+		...(args.arch ? { arch: args.arch } : {}),
 		environment,
 		secrets,
 		timeoutSeconds,
+		...(schedulingTimeoutSeconds !== undefined ? { schedulingTimeoutSeconds } : {}),
 		...(args.resourceGroupId ? { resourceGroupId: args.resourceGroupId } : {}),
 	};
 	if (resolvedLabels && Object.keys(resolvedLabels).length > 0) {

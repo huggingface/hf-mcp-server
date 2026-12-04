@@ -15,6 +15,7 @@ import {
 import type { HfJobOutput, HfScheduledJobOutput } from '../../jobs/hf-jobs-output-schema.js';
 import { fetchJobLogs } from '../../jobs/sse-handler.js';
 import {
+	JOB_ARCHS,
 	jobLabelsSchema,
 	jobLogTailSchema,
 	type JobInfo,
@@ -109,6 +110,7 @@ const jobRecordSchema = z
 		environmentVariableNames: z.array(z.string()),
 		secretNames: z.array(z.string()),
 		flavor: z.string(),
+		arch: z.string().optional(),
 		status: statusSchema,
 		// User or org that owns the job.
 		owner: z.string(),
@@ -117,6 +119,7 @@ const jobRecordSchema = z
 		tags: z.array(z.string()).optional(),
 		labels: z.record(z.string(), z.string()).optional(),
 		timeoutSeconds: z.number().optional(),
+		schedulingTimeoutSeconds: z.number().optional(),
 	})
 	.strict();
 
@@ -154,7 +157,9 @@ const scheduledRecordSchema = z
 				environmentVariableNames: z.array(z.string()),
 				secretNames: z.array(z.string()),
 				flavor: z.string(),
+				arch: z.string().optional(),
 				timeoutSeconds: z.number().optional(),
+				schedulingTimeoutSeconds: z.number().optional(),
 				volumes: z.array(volumeSchema).optional(),
 				labels: z.record(z.string(), z.string()).optional(),
 				exposedPorts: z.array(z.number().int()).optional(),
@@ -187,12 +192,14 @@ function ptcJob(out: HfJobOutput, namespace: string): JobRecord {
 		environmentVariableNames: out.environment_variable_names,
 		secretNames: out.secret_names,
 		flavor: out.flavor,
+		arch: out.arch,
 		status: defined({ stage: out.status.stage, message: out.status.message, exposeUrls: out.status.expose_urls }),
 		owner: out.owner.name,
 		createdBy: out.created_by?.name,
 		tags: out.tags,
 		labels: out.labels,
 		timeoutSeconds: out.timeout_seconds,
+		schedulingTimeoutSeconds: out.scheduling_timeout_seconds,
 	});
 }
 
@@ -217,7 +224,9 @@ function ptcScheduled(out: HfScheduledJobOutput, namespace: string, concurrency:
 			environmentVariableNames: spec.environment_variable_names,
 			secretNames: spec.secret_names,
 			flavor: spec.flavor,
+			arch: spec.arch,
 			timeoutSeconds: spec.timeout_seconds,
+			schedulingTimeoutSeconds: spec.scheduling_timeout_seconds,
 			volumes: spec.volumes?.map((volume) =>
 				defined({
 					kind: volume.type,
@@ -327,10 +336,18 @@ const specFields = {
 		.max(64)
 		.default('cpu-basic')
 		.describe('Flavor (hf_hardware_flavors items[].id), e.g. cpu-basic, t4-small, h200.'),
+	arch: z.enum(JOB_ARCHS).optional().describe('CPU architecture ("amd64" or "arm64"; default "amd64").'),
 	timeout: z
 		.union([z.string().max(16), z.number().int().positive()])
 		.default('30m')
 		.describe('Maximum run time: "30m", "2h", "90s" or seconds.'),
+	schedulingTimeoutSeconds: z
+		.number()
+		.int()
+		.min(5)
+		.max(86_400)
+		.optional()
+		.describe('Max queue wait in seconds before failing (5-86400; default 86400).'),
 	env: z
 		.record(z.string().max(256), z.string().max(65_536))
 		.optional()
@@ -414,9 +431,11 @@ function buildSpec(input: SpecInput, ctx: PtcContext): JobSpec {
 			image,
 			command,
 			flavor: input.flavor,
+			arch: input.arch,
 			env: input.env,
 			secrets,
 			timeout: String(input.timeout),
+			schedulingTimeout: input.schedulingTimeoutSeconds,
 			// createJobSpec swaps a "$HF_TOKEN" value for this token: only when the caller opted in.
 			...(input.forwardHfToken ? { hfToken: token } : {}),
 			volumes: input.volumes,

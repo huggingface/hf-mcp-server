@@ -56,7 +56,7 @@ describe('hf_space_tools', () => {
 		const { structured } = await callPtcTool(tool('hf_space_tools'), { space: 'hf://spaces/acme/painter' }, { fetch });
 		const url = new URL(fetch.mock.calls[0]?.[0] as string);
 		expect(url.pathname).toBe('/api/spaces/acme/painter');
-		expect(url.searchParams.getAll('expand')).toEqual(['subdomain', 'runtime', 'private', 'sdk']);
+		expect(url.searchParams.getAll('expand')).toEqual(['subdomain', 'runtime', 'visibility', 'private', 'sdk']);
 		expect(schemaMock).toHaveBeenCalledWith('acme-painter', false, undefined, { maxBytes: 2 * 1024 * 1024 });
 		expect(structured).toMatchObject({
 			space: {
@@ -70,6 +70,26 @@ describe('hf_space_tools', () => {
 			truncated: false,
 			tools: [{ name: 'painter_generate', fileInputs: ['image'], locallyValidated: true }],
 		});
+	});
+
+	it('fetches a protected Space schema without the token, a private one with it', async () => {
+		schemaMock.mockResolvedValue(TOOLS);
+		const ctx = (body: unknown) => ({ fetch: hubFetchMock(body), hfToken: 'hf_x' });
+		await callPtcTool(
+			tool('hf_space_tools'),
+			{ space: 'acme/painter' },
+			ctx({ ...SPACE, visibility: 'protected', private: true })
+		);
+		expect(schemaMock).toHaveBeenLastCalledWith('acme-painter', false, 'hf_x', expect.anything());
+		await callPtcTool(
+			tool('hf_space_tools'),
+			{ space: 'acme/painter' },
+			ctx({ ...SPACE, visibility: 'private', private: true })
+		);
+		expect(schemaMock).toHaveBeenLastCalledWith('acme-painter', true, 'hf_x', expect.anything());
+		// Without visibility, the private boolean still decides.
+		await callPtcTool(tool('hf_space_tools'), { space: 'acme/painter' }, ctx({ ...SPACE, private: true }));
+		expect(schemaMock).toHaveBeenLastCalledWith('acme-painter', true, 'hf_x', expect.anything());
 	});
 
 	it('reports a sleeping Space without tools instead of failing', async () => {

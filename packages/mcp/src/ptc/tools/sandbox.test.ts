@@ -173,6 +173,7 @@ describe('hf_sandbox_create', () => {
 		const spec = jobs.runJob.mock.calls[0]?.[0] as JobSpec;
 		expect(spec.flavor).toBe('t4-small');
 		expect(spec.environment?.SBX_IDLE_TIMEOUT).toBe('7200');
+		expect(spec.schedulingTimeoutSeconds).toBe(600);
 		expect(spec.secrets?.HF_TOKEN).toBe(TOKEN);
 		expect(spec.volumes?.map((v) => v.source)).toEqual(['org/ds', 'me/scratch', 'huggingface/sbx-server']);
 		expect(out).toMatchObject({
@@ -201,6 +202,18 @@ describe('hf_sandbox_create', () => {
 		]);
 		expect(JSON.stringify(out)).not.toContain(TOKEN);
 		expect(progress).toHaveBeenCalled();
+	});
+
+	it('sends a custom schedulingTimeoutSeconds (or its alias) and validates its bounds', async () => {
+		await call('hf_sandbox_create', { schedulingTimeoutSeconds: 180 });
+		await call('hf_sandbox_create', { schedulingTimeout: 90 });
+		expect(jobs.runJob.mock.calls.map(([spec]) => spec.schedulingTimeoutSeconds)).toEqual([180, 90]);
+		for (const schedulingTimeoutSeconds of [4, 86_401, 12.5]) {
+			await expect(call('hf_sandbox_create', { schedulingTimeoutSeconds })).rejects.toMatchObject({
+				code: 'INVALID_ARGUMENT',
+			});
+		}
+		expect(jobs.runJob).toHaveBeenCalledTimes(2);
 	});
 
 	it('validates lifetime and volumes before creating a job', async () => {
@@ -232,6 +245,7 @@ describe('hf_sandbox_status / terminate', () => {
 			healthy: true,
 			healthError: null,
 			idleLifetimeSeconds: 3600,
+			schedulingTimeoutSeconds: null,
 			serverUrl: 'https://custom--49983.hf.jobs',
 		});
 		expect(out.volumes).toEqual([expect.objectContaining({ uri: 'hf://datasets/org/ds' })]);
@@ -250,6 +264,12 @@ describe('hf_sandbox_status / terminate', () => {
 			exitCode: null,
 			startedAt: null,
 		});
+	});
+
+	it('reports the scheduling timeout recorded on the job', async () => {
+		jobs.getJob.mockResolvedValue(jobInfo({ schedulingTimeoutSeconds: 600 }));
+		const out = await call('hf_sandbox_status', { sandbox: HANDLE });
+		expect(out.schedulingTimeoutSeconds).toBe(600);
 	});
 
 	it('redacts the token and sbx-server token from stage messages and process commands (A5 regression)', async () => {

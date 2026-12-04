@@ -30,6 +30,9 @@ export const GPU_FLAVORS = [
 
 export const ALL_FLAVORS = [...CPU_FLAVORS, ...GPU_FLAVORS] as const;
 
+export const JOB_ARCHS = ['amd64', 'arm64'] as const;
+export type JobArch = (typeof JOB_ARCHS)[number];
+
 /**
  * Job status stages (from OpenAPI spec)
  */
@@ -90,12 +93,15 @@ export interface JobInfo {
 	environment: Record<string, string>;
 	secrets?: JobSecretsInfo;
 	flavor: string;
+	arch?: JobArch;
 	status: JobStatus;
 	owner: JobOwner;
 	createdBy?: JobOwner;
 	tags?: string[];
 	labels?: Record<string, string>;
 	timeout?: number;
+	/** Max seconds the job may wait in the queue for hardware before failing. */
+	schedulingTimeoutSeconds?: number;
 	// Additional fields not in OpenAPI but present in responses
 	url?: string;
 	endpoint?: string;
@@ -114,7 +120,10 @@ export interface JobSpec {
 	environment?: Record<string, string>;
 	secrets?: Record<string, string>;
 	flavor: string;
+	arch?: JobArch;
 	timeoutSeconds?: number;
+	/** Max seconds the job may wait in the queue for hardware before failing (5-86400). */
+	schedulingTimeoutSeconds?: number;
 	volumes?: JobVolume[];
 	labels?: Record<string, string>;
 	expose?: { ports: number[] };
@@ -201,6 +210,11 @@ const submissionArgsSchema = jobSubmissionLabelsSchema.safeExtend({
 		.describe('Enterprise resource group ID for billing attribution. Requires its organization as namespace.'),
 });
 
+const schedulingTimeoutArgSchema = z
+	.union([z.string(), z.number().int().min(5).max(86_400)])
+	.optional()
+	.describe('Max queue wait for hardware before failing (e.g. "5m", "90s", or 5-86400 seconds). Default: 24h');
+
 // Run command args
 export const runArgsSchema = submissionArgsSchema.safeExtend({
 	image: z
@@ -222,12 +236,14 @@ export const runArgsSchema = submissionArgsSchema.safeExtend({
 		.optional()
 		.default('cpu-basic')
 		.describe(`Hardware flavor, e.g. ${ALL_FLAVORS.join(', ')}. Other flavors the Jobs API accepts also work.`),
+	arch: z.enum(JOB_ARCHS).optional().describe('CPU architecture ("amd64" or "arm64"). Defaults to "amd64".'),
 	env: z.record(z.string(), z.string()).optional().describe('Environment variables as key-value pairs'),
 	secrets: z
 		.record(z.string(), z.string())
 		.optional()
 		.describe('Secrets as key-value pairs. Use HF_TOKEN=$HF_TOKEN to include your token'),
 	timeout: z.string().optional().describe('Max duration (e.g., "5m", "2h", "30s"). Default: 30m').default('30m'),
+	scheduling_timeout: schedulingTimeoutArgSchema,
 	volumes: z
 		.array(z.string())
 		.optional()
@@ -253,12 +269,14 @@ export const uvArgsSchema = submissionArgsSchema.safeExtend({
 	script_args: z.array(z.string()).optional().describe('Arguments to pass to the script'),
 	python: z.string().optional().describe('Python interpreter version (e.g., "3.12")'),
 	flavor: z.string().min(1).optional().default('cpu-basic').describe('Hardware flavor'),
+	arch: z.enum(JOB_ARCHS).optional().describe('CPU architecture ("amd64" or "arm64"). Defaults to "amd64".'),
 	env: z.record(z.string(), z.string()).optional().describe('Environment variables as key-value pairs'),
 	secrets: z
 		.record(z.string(), z.string())
 		.optional()
 		.describe('Secrets as key-value pairs. Use HF_TOKEN=$HF_TOKEN to include your token'),
 	timeout: z.string().optional().default('30m').describe('Max duration'),
+	scheduling_timeout: schedulingTimeoutArgSchema,
 	volumes: z
 		.array(z.string())
 		.optional()

@@ -6,7 +6,7 @@ import { parseCommandArgs, type CommandOptionMap } from './command-args.js';
 import { JobsApiClient } from './jobs/api-client.js';
 import type { JobInfo, JobSpec, JobStatus, JobVolume } from './jobs/types.js';
 import { exposeUrls } from './jobs/jobs-output.js';
-import { parseTimeout, parseVolumes } from './jobs/commands/utils.js';
+import { parseSchedulingTimeout, parseTimeout, parseVolumes } from './jobs/commands/utils.js';
 import { fetchWithProfile, NETWORK_FETCH_PROFILES } from './network/fetch-profile.js';
 import { memoizeByKey } from './schema-cache.js';
 import { escapeMarkdown, formatBytes } from './utilities.js';
@@ -38,6 +38,11 @@ const NONCE_PATTERN = /^[0-9a-f]{32}$/;
 const SANDBOX_SERVER_BUCKET = 'huggingface/sbx-server';
 const SANDBOX_SERVER_MOUNT_PATH = '/.hf-sbx-server';
 const SANDBOX_MAX_LIFETIME = '24h';
+/**
+ * Max queue wait for hardware before the Job fails. Sandboxes are interactive: without this the Hub
+ * default (24h) could leave an unready sandbox queued and start billing long after the caller gave up.
+ */
+export const DEFAULT_SANDBOX_SCHEDULING_TIMEOUT_SECONDS = 600;
 const SANDBOX_LABEL = 'hf-sandbox';
 const MODE_LABEL = 'hf-sandbox-mode';
 const MODE_DEDICATED = 'dedicated';
@@ -786,6 +791,7 @@ const SANDBOX_CREATE_FLAGS: CommandOptionMap = {
 	'--image': { key: 'image', kind: 'string' },
 	'--flavor': { key: 'flavor', kind: 'string' },
 	'--timeout': { key: 'timeout', kind: 'string' },
+	'--scheduling-timeout': { key: 'scheduling_timeout', kind: 'string' },
 	'--name': { key: 'name', kind: 'string' },
 	'--namespace': { key: 'namespace', kind: 'string' },
 	'--resource-group-id': { key: 'resource_group_id', kind: 'string' },
@@ -807,7 +813,7 @@ const SANDBOX_FLAGS: Readonly<Record<SandboxOperation, CommandOptionMap>> = {
 const SANDBOX_DESCRIPTION = `Create and manage Hugging Face Sandboxes.
 
 Grammar; each token below is one args array element:
-  create [--name NAME] [--image IMAGE] [--flavor FLAVOR] [--timeout DURATION]
+  create [--name NAME] [--image IMAGE] [--flavor FLAVOR] [--timeout DURATION] [--scheduling-timeout DURATION]
          [--namespace NAMESPACE] [--resource-group-id ID] [--forward-hf-token] [--volume SPEC]...
          [--bucket OWNER/NAME] [--bucket-mode ro|rw] [--bucket-mount-path PATH]
   status HANDLE
@@ -816,6 +822,7 @@ Grammar; each token below is one args array element:
   kill HANDLE PROCESS_ID
 
 HANDLE is returned by create. Volume SPEC is ${VOLUME_FORMAT}.
+--scheduling-timeout is the max wait for hardware before failing (5s-24h, default 10m).
 No pipes, redirects, shell expansion, or multiple commands.`;
 
 function createSandboxSchema(username?: string) {
@@ -840,6 +847,7 @@ function createSandboxOutputSchema() {
 		message: z.string().optional(),
 		status: z.record(z.string(), z.unknown()).optional(),
 		health: z.record(z.string(), z.unknown()).optional(),
+		scheduling_timeout_seconds: z.number().nullable().optional(),
 		terminated: z.boolean().optional(),
 		processes: z.array(z.record(z.string(), z.unknown())).optional(),
 		process_id: z.string().optional(),
@@ -874,6 +882,7 @@ interface SandboxParams {
 	image?: string;
 	flavor?: string;
 	timeout?: string;
+	scheduling_timeout?: string;
 	name?: string;
 	namespace?: string;
 	resource_group_id?: string;
@@ -906,6 +915,7 @@ function parseSandboxRequest(request: HfSandboxParams): SandboxParams {
 		...(typeof options.image === 'string' ? { image: options.image } : {}),
 		...(typeof options.flavor === 'string' ? { flavor: options.flavor } : {}),
 		...(typeof options.timeout === 'string' ? { timeout: options.timeout } : {}),
+		...(typeof options.scheduling_timeout === 'string' ? { scheduling_timeout: options.scheduling_timeout } : {}),
 		...(typeof options.name === 'string' ? { name: options.name } : {}),
 		...(typeof options.namespace === 'string' ? { namespace: options.namespace } : {}),
 		...(typeof options.resource_group_id === 'string' ? { resource_group_id: options.resource_group_id } : {}),
@@ -938,6 +948,8 @@ export interface SandboxStatusResult {
 	job_url: string;
 	status: JobStatus;
 	health: Record<string, unknown> & { ok: boolean };
+	/** Max queue wait for hardware recorded on the job, when the Hub reports it. */
+	scheduling_timeout_seconds: number | null;
 	volumes: JobVolume[];
 }
 
@@ -1058,6 +1070,9 @@ export class HfSandboxTool extends SandboxToolBase {
 		if (params.resource_group_id && !params.namespace) {
 			throw new Error('EINVAL: --resource-group-id requires --namespace for the owning organization.');
 		}
+		const schedulingTimeoutSeconds = parseSchedulingTimeout(
+			params.scheduling_timeout ?? DEFAULT_SANDBOX_SCHEDULING_TIMEOUT_SECONDS
+		);
 		await notifySandboxProgress(options, {
 			event: 'create',
 			message: `Creating sandbox ${name}: resolving namespace.`,
@@ -1094,6 +1109,7 @@ export class HfSandboxTool extends SandboxToolBase {
 			command: ['/bin/sh', '-c', BOOTSTRAP_DOWNLOAD],
 			flavor: params.flavor ?? DEFAULT_FLAVOR,
 			timeoutSeconds: parseTimeout(SANDBOX_MAX_LIFETIME),
+			schedulingTimeoutSeconds,
 			environment: {
 				SBX_PORT: String(SANDBOX_PORT),
 				SBX_IDLE_TIMEOUT: String(parseTimeout(params.timeout ?? DEFAULT_TIMEOUT)),
@@ -1199,6 +1215,8 @@ export class HfSandboxTool extends SandboxToolBase {
 			job_url: getJobUrl(handle.namespace, handle.jobId),
 			status: job.status,
 			health,
+			scheduling_timeout_seconds:
+				typeof job.schedulingTimeoutSeconds === 'number' ? job.schedulingTimeoutSeconds : null,
 			volumes: parseStoredSandboxVolumes(job),
 		};
 	}
@@ -1695,6 +1713,9 @@ export function formatSandboxMarkdown(result: SandboxResult): string {
 				`Health: ${result.health.ok ? 'ok' : `not ready${typeof result.health.error === 'string' ? ` (${escapeMarkdown(result.health.error)})` : ''}`}`,
 				`Job: ${markdownLink(result.job_id, result.job_url)}`,
 				`URL: ${result.url}`,
+				...(result.scheduling_timeout_seconds !== null
+					? [`Scheduling timeout: ${String(result.scheduling_timeout_seconds)}s`]
+					: []),
 				`Volumes: ${escapeMarkdown(volumeSummary(result.volumes))}`,
 			].join('\n');
 		case 'terminate':

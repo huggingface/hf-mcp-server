@@ -31,6 +31,7 @@ const SPACE_HARDWARE_HINTS = [
 ];
 const ZERO_GPU_HARDWARE = 'zero-a10g';
 const CREATE_REPO_ACTIONS = ['created', 'duplicated'] as const;
+const REPO_VISIBILITIES = ['public', 'private', 'protected'] as const;
 const DEFAULT_HUB_URL = 'https://huggingface.co';
 
 export const CREATE_REPO_TOOL_CONFIG = {
@@ -46,12 +47,16 @@ export const CREATE_REPO_TOOL_CONFIG = {
 			.describe(
 				'Optional source repo URI to duplicate, in the form hf://models|datasets|spaces/OWNER/NAME. Must use the same repo type as uri.'
 			),
+		visibility: z
+			.enum(REPO_VISIBILITIES)
+			.optional()
+			.describe(
+				"Visibility for the new repo: public, private, or protected (Spaces only). Omit to use the owner's default visibility, or to preserve the source visibility when duplicating."
+			),
 		private: z
 			.boolean()
 			.optional()
-			.describe(
-				'Visibility for the new repo. For duplication, omit to preserve the source visibility; set true for private or false for public.'
-			),
+			.describe('Legacy visibility flag (true for private, false for public). Prefer visibility; do not set both.'),
 		sdk: z
 			.enum(SPACE_SDKS)
 			.optional()
@@ -84,6 +89,7 @@ export type CreateRepoParams = z.input<typeof CREATE_REPO_TOOL_CONFIG.schema>;
 type RepoType = (typeof REPO_TYPES)[number];
 type SupportedSpaceSdk = (typeof SPACE_SDKS)[number];
 type CreateRepoAction = (typeof CREATE_REPO_ACTIONS)[number];
+type RepoVisibility = (typeof REPO_VISIBILITIES)[number];
 
 function createCreateRepoOutputSchema() {
 	return z.object({
@@ -158,7 +164,7 @@ interface SpaceSdkApiResponse {
 
 interface DuplicateRepoPayload {
 	repository: string;
-	visibility?: 'private' | 'public';
+	visibility?: RepoVisibility;
 	hardware?: string;
 }
 
@@ -217,10 +223,11 @@ export class CreateRepoTool extends HfApiCall<CreateRepoParams, CreateRepoResult
 
 		// ZeroGPU only runs Gradio Spaces, and the hub library would otherwise default the sdk to static
 		const sdk = params.sdk ?? (params.hardware === ZERO_GPU_HARDWARE ? 'gradio' : undefined);
+		const visibility = requestedVisibility(params);
 		const result = await createRepo({
 			accessToken: this.accessToken,
 			repo: target.repo,
-			private: params.private,
+			...(visibility ? { visibility } : {}),
 			...(target.repoType === 'space' && sdk ? { sdk } : {}),
 			...(params.hardware ? { hardware: params.hardware as SpaceHardwareFlavor } : {}),
 			...(this.hubUrl !== DEFAULT_HUB_URL ? { hubUrl: this.hubUrl } : {}),
@@ -249,9 +256,10 @@ export class CreateRepoTool extends HfApiCall<CreateRepoParams, CreateRepoResult
 			await this.assertSourceSpaceSdk(source, params.sdk);
 		}
 
+		const visibility = requestedVisibility(params);
 		const payload: DuplicateRepoPayload = {
 			repository: target.repoId,
-			...(params.private === undefined ? {} : { visibility: params.private ? 'private' : 'public' }),
+			...(visibility ? { visibility } : {}),
 			...(params.hardware ? { hardware: params.hardware } : {}),
 		};
 		const response = await this.fetchFromApi<DuplicateRepoApiResponse>(
@@ -335,6 +343,23 @@ function validateCreateParams(params: CreateRepoParams, target: ParsedRepoHfUri)
 		throw new Error('sdk is only valid for Space repositories.');
 	}
 	validateHardwareTarget(params, target);
+	validateVisibility(params, target);
+}
+
+function validateVisibility(params: CreateRepoParams, target: ParsedRepoHfUri): void {
+	if (params.visibility !== undefined && params.private !== undefined) {
+		throw new Error('Set either visibility or private, not both.');
+	}
+	if (params.visibility === 'protected' && target.repoType !== 'space') {
+		throw new Error('visibility "protected" is only supported for Space repositories.');
+	}
+}
+
+/** Undefined when neither is set, so the Hub applies the owner default (or keeps the source visibility). */
+function requestedVisibility(params: CreateRepoParams): RepoVisibility | undefined {
+	if (params.visibility !== undefined) return params.visibility;
+	if (params.private !== undefined) return params.private ? 'private' : 'public';
+	return undefined;
 }
 
 function validateHardwareTarget(params: CreateRepoParams, target: ParsedRepoHfUri): void {
@@ -357,6 +382,7 @@ function validateDuplicateParams(params: CreateRepoParams, target: ParsedRepoHfU
 		throw new Error('sdk is only valid for Space repositories.');
 	}
 	validateHardwareTarget(params, target);
+	validateVisibility(params, target);
 }
 
 function repoApiPrefix(repoType: RepoType): 'models' | 'datasets' | 'spaces' {

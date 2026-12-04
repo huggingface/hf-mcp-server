@@ -87,7 +87,7 @@ const sharedOutput = {
 	createdAt: timestamp.optional(),
 	lastModified: timestamp.optional(),
 	likes: count.optional(),
-	private: z.boolean().optional(),
+	visibility: shortText.optional().describe('public, private, or (Spaces) protected.'),
 	disabled: z.boolean().optional(),
 	sha: shortText.optional(),
 	tags: strings.optional().describe('Exact values for tag filters.'),
@@ -238,6 +238,8 @@ const sharedWire = {
 	createdAt: maybe(timestamp),
 	lastModified: maybe(timestamp),
 	likes: maybe(count),
+	// Spaces expand visibility (public, private or protected); models and datasets return the boolean.
+	visibility: maybe(shortText),
 	private: maybe(z.boolean()),
 	disabled: maybe(z.boolean()),
 	sha: maybe(shortText),
@@ -289,13 +291,22 @@ const spaceWire = z.object({
 	semanticRelevancyScore: maybe(z.number()),
 });
 const _commonWireSchema = z.object(sharedWire);
-function common(v: z.infer<typeof _commonWireSchema>) {
+/**
+ * Spaces report visibility directly; for them `private: true` may also mean protected (private repo, public app),
+ * so only `private: false` is mapped. Models and datasets are never protected: the boolean maps losslessly.
+ */
+function visibilityOf(v: z.infer<typeof _commonWireSchema>, kind: RepoKind): string | undefined {
+	if (v.visibility) return v.visibility;
+	if (v.private === undefined || (kind === 'space' && v.private)) return undefined;
+	return v.private ? 'private' : 'public';
+}
+function common(v: z.infer<typeof _commonWireSchema>, kind: RepoKind) {
 	return {
 		author: v.author,
 		createdAt: v.createdAt,
 		lastModified: v.lastModified,
 		likes: v.likes,
-		private: v.private,
+		visibility: visibilityOf(v, kind),
 		disabled: v.disabled,
 		sha: v.sha,
 		tags: v.tags,
@@ -312,7 +323,7 @@ export function normalizeModel(value: unknown): z.infer<typeof modelRecordSchema
 	const v = modelWire.parse(value);
 	return modelRecordSchema.parse({
 		...reference('model', v.id),
-		...common(v),
+		...common(v, 'model'),
 		downloads: v.downloads,
 		downloadsAllTime: v.downloadsAllTime,
 		gated: v.gated,
@@ -338,7 +349,7 @@ export function normalizeDataset(value: unknown): z.infer<typeof datasetRecordSc
 	const v = datasetWire.parse(value);
 	return datasetRecordSchema.parse({
 		...reference('dataset', v.id),
-		...common(v),
+		...common(v, 'dataset'),
 		downloads: v.downloads,
 		downloadsAllTime: v.downloadsAllTime,
 		gated: v.gated,
@@ -353,7 +364,7 @@ export function normalizeSpace(value: unknown): z.infer<typeof spaceRecordSchema
 	const v = spaceWire.parse(value);
 	return spaceRecordSchema.parse({
 		...reference('space', v.id),
-		...common(v),
+		...common(v, 'space'),
 		sdk: v.sdk,
 		runtime: v.runtime,
 		models: v.models?.map((id) => reference('model', id)),

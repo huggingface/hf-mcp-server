@@ -198,13 +198,13 @@ const KIND_EXPAND: Record<Exclude<RepoKind, 'bucket'>, string[]> = {
 		'lastModified',
 		'likes',
 		'models',
-		'private',
 		'runtime',
 		'sdk',
 		'sha',
 		'subdomain',
 		'tags',
 		'usedStorage',
+		'visibility',
 	],
 };
 
@@ -215,7 +215,7 @@ const repoInfoShape = {
 	revision: z.string().optional(),
 	sha: z.string().optional(),
 	author: z.string().optional(),
-	private: z.boolean().optional(),
+	visibility: z.string().optional().describe('public, private, or (Spaces) protected.'),
 	gated: z.union([z.boolean(), z.string()]).optional().describe('false, auto or manual.'),
 	disabled: z.boolean().optional(),
 	createdAt: z.string().optional(),
@@ -322,7 +322,7 @@ const FIELD_EXPAND: Record<RepoInfoKey, readonly string[]> = {
 	revision: [],
 	sha: ['sha'],
 	author: ['author'],
-	private: ['private'],
+	visibility: ['visibility', 'private'],
 	gated: ['gated'],
 	disabled: ['disabled'],
 	createdAt: ['createdAt'],
@@ -444,6 +444,16 @@ function transformersInfo(value: Json | undefined): RepoInfo['transformersInfo']
 	return Object.keys(info).length ? info : undefined;
 }
 
+/**
+ * Spaces expand visibility; for them `private: true` may also mean protected (private repo, public app), so only
+ * `private: false` is mapped. Models, datasets and buckets are never protected: the boolean maps losslessly.
+ */
+function visibilityOf(kind: RepoKind, v: Json): string | undefined {
+	const visibility = str(v.visibility, 32);
+	if (visibility || typeof v.private !== 'boolean' || (kind === 'space' && v.private)) return visibility;
+	return v.private ? 'private' : 'public';
+}
+
 function projectRepo(kind: RepoKind, id: string, revision: string | undefined, v: Json): RepoInfo {
 	const card = rec(v.cardData) ?? {};
 	const safetensors = rec(v.safetensors);
@@ -466,7 +476,7 @@ function projectRepo(kind: RepoKind, id: string, revision: string | undefined, v
 		revision,
 		sha: str(v.sha, 64),
 		author: str(v.author, 256),
-		private: bool(v.private),
+		visibility: visibilityOf(kind, v),
 		gated: typeof v.gated === 'boolean' || typeof v.gated === 'string' ? v.gated : undefined,
 		disabled: bool(v.disabled),
 		createdAt: str(v.createdAt, 64),
@@ -616,7 +626,7 @@ const repoInfoTool = definePtcTool({
 	family: 'repo',
 	title: 'Inspect Hugging Face repositories',
 	description:
-		'Inspect Hugging Face repository metadata (details, statistics, access status) by ID, URI or URL. Get available details for models, datasets, Spaces or storage buckets: model card metadata including license, base models and training datasets; gated/private status, downloads, likes, parameter counts, GGUF summary, storage size and, on request, chat template. Space details include SDK, runtime stage and hardware. Select the metadata to return for up to 50 repositories per call.',
+		'Inspect Hugging Face repository metadata (details, statistics, access status) by ID, URI or URL. Get available details for models, datasets, Spaces or storage buckets: model card metadata including license, base models and training datasets; gated/visibility status, downloads, likes, parameter counts, GGUF summary, storage size and, on request, chat template. Space details include SDK, runtime stage and hardware. Select the metadata to return for up to 50 repositories per call.',
 	input: z
 		.object({
 			repos: z

@@ -36,12 +36,14 @@ const job: JobInfo = {
 	environment: { PUBLIC_SETTING: 'plain-value' },
 	secrets: { HF_TOKEN: 'real-secret', EMPTY_SECRET: null },
 	flavor: 'cpu-basic',
+	arch: 'arm64',
 	status: { stage: 'COMPLETED', message: null },
 	owner: { id: 'user-1', name: 'alice', type: 'user' },
 	createdBy: { id: 'user-1', name: 'alice', type: 'user' },
 	tags: ['test'],
 	labels: { purpose: 'test' },
 	timeout: 60,
+	schedulingTimeoutSeconds: 600,
 };
 
 const scheduledJob: ScheduledJobInfo = {
@@ -60,6 +62,7 @@ const scheduledJob: ScheduledJobInfo = {
 		secrets: { HF_TOKEN: 'real-secret' },
 		flavor: 'cpu-basic',
 		timeoutSeconds: 120,
+		schedulingTimeoutSeconds: 300,
 		volumes: [{ type: 'dataset', source: 'org/data', mountPath: '/data', readOnly: true }],
 		expose: { ports: [7860] },
 	},
@@ -118,6 +121,7 @@ describe('HF Jobs structured output', () => {
 			environment_variable_names: ['PUBLIC_SETTING'],
 			secret_names: ['EMPTY_SECRET', 'HF_TOKEN'],
 			timeout_seconds: 60,
+			scheduling_timeout_seconds: 600,
 		});
 		expect(JSON.stringify(output)).not.toContain('plain-value');
 		expect(JSON.stringify(output)).not.toContain('real-secret');
@@ -139,6 +143,7 @@ describe('HF Jobs structured output', () => {
 				environment_variable_names: ['PUBLIC_SETTING'],
 				secret_names: ['HF_TOKEN'],
 				timeout_seconds: 120,
+				scheduling_timeout_seconds: 300,
 				volumes: [
 					{
 						type: 'dataset',
@@ -313,6 +318,41 @@ describe('HF Jobs structured output', () => {
 		});
 		expect(JSON.stringify(inspect)).not.toContain('plain-value');
 		expect(JSON.stringify(inspect)).not.toContain('real-secret');
+	});
+
+	it('forwards scheduling_timeout from legacy run, uv and scheduled run as integer seconds', async () => {
+		const runJob = vi.spyOn(JobsApiClient.prototype, 'runJob').mockResolvedValue(job);
+		const createScheduledJob = vi.spyOn(JobsApiClient.prototype, 'createScheduledJob').mockResolvedValue(scheduledJob);
+		const tool = new HfJobsTool('token', true);
+
+		await tool.execute({ operation: 'run', args: { command: ['ls'], scheduling_timeout: '5m', detach: true } });
+		await tool.execute({ operation: 'uv', args: { script: 'print(1)', scheduling_timeout: 90, detach: true } });
+		await tool.execute({ operation: 'run', args: { command: ['ls'], detach: true } });
+		const scheduled = await tool.execute({
+			operation: 'scheduled run',
+			args: { schedule: '@daily', command: ['ls'], scheduling_timeout: '2h' },
+		});
+
+		expect(runJob.mock.calls.map(([spec]) => spec.schedulingTimeoutSeconds)).toEqual([300, 90, undefined]);
+		expect(runJob.mock.calls[2]?.[0]).not.toHaveProperty('schedulingTimeoutSeconds');
+		expect(createScheduledJob.mock.calls[0]?.[0].jobSpec.schedulingTimeoutSeconds).toBe(7200);
+		expect(scheduled.structuredContent.outcome).toMatchObject({
+			kind: 'scheduled_job',
+			scheduled_job: { job_spec: { scheduling_timeout_seconds: 300 } },
+		});
+	});
+
+	it('rejects legacy scheduling_timeout values outside 5-86400 seconds', async () => {
+		const runJob = vi.spyOn(JobsApiClient.prototype, 'runJob').mockResolvedValue(job);
+		const tool = new HfJobsTool('token', true);
+		for (const scheduling_timeout of ['2s', '25h', 4, 86_401]) {
+			const result = await tool.execute({
+				operation: 'run',
+				args: { command: ['ls'], scheduling_timeout, detach: true },
+			});
+			expect(result.isError).toBe(true);
+		}
+		expect(runJob).not.toHaveBeenCalled();
 	});
 
 	it('preserves a created job when attached log collection fails', async () => {

@@ -275,15 +275,20 @@ const hfRepoFulltextSearch = definePtcTool({
 			return kinds.has(hit.kind);
 		};
 		const FULLTEXT_CHUNK_SIZE = 25;
+		// Upstream rejects skip > 1000 and serves only hits 0..999 (maxTotalHits).
+		const MAX_FULLTEXT_SKIP = 1000;
 		const binding = ['hf_repo_fulltext_search', input.query, input.kindsAny ?? [], filter, repoIds, input.limit];
 		const skip = Number(openCursor(input.cursor, binding, ctx) ?? '0');
+		if (!Number.isInteger(skip) || skip < 0 || skip >= MAX_FULLTEXT_SKIP) {
+			throw new PtcError('INVALID_CURSOR', 'full-text search cursor is outside the 1,000-hit window.');
+		}
 		// /api/search/full-text embeds full tokenized READMEs per hit; chunking to <=25 keeps responses under the 4 MB cap.
 		const items: z.infer<typeof fulltextHit>[] = [];
 		let fetched = 0;
 		let estimated: number | undefined;
-		let exhausted = false;
-		while (fetched < input.limit) {
-			const chunkLimit = Math.min(FULLTEXT_CHUNK_SIZE, input.limit - fetched);
+		let shortChunk = false;
+		while (fetched < input.limit && skip + fetched < MAX_FULLTEXT_SKIP) {
+			const chunkLimit = Math.min(FULLTEXT_CHUNK_SIZE, input.limit - fetched, MAX_FULLTEXT_SKIP - (skip + fetched));
 			const params = new URLSearchParams({ q: input.query, limit: String(chunkLimit) });
 			const chunkSkip = skip + fetched;
 			if (chunkSkip > 0) params.set('skip', String(chunkSkip));
@@ -300,17 +305,37 @@ const hfRepoFulltextSearch = definePtcTool({
 				const parsed = fulltextHitOf(hit);
 				if (parsed && keepHit(parsed) && items.length < input.limit) items.push(parsed);
 			}
-			if (hits.length < chunkLimit || (estimated !== undefined && skip + fetched >= estimated)) {
-				exhausted = true;
+			if (
+				hits.length < chunkLimit ||
+				(estimated !== undefined && skip + fetched >= estimated && estimated < MAX_FULLTEXT_SKIP)
+			) {
+				shortChunk = true;
 				break;
 			}
 		}
-		const more = !exhausted && fetched >= input.limit && (estimated === undefined || skip + fetched < estimated);
+		const nextSkip = skip + fetched;
+		const hitWindowCap =
+			!shortChunk && nextSkip >= MAX_FULLTEXT_SKIP && (estimated === undefined || estimated >= MAX_FULLTEXT_SKIP);
+		const more =
+			!shortChunk &&
+			!hitWindowCap &&
+			fetched >= input.limit &&
+			nextSkip < MAX_FULLTEXT_SKIP &&
+			(estimated === undefined || nextSkip < estimated);
 		return {
 			items,
 			returnedCount: items.length,
-			nextCursor: more ? sealCursor(binding, ctx, String(skip + fetched)) : null,
-			completeness: compact({ hasMore: more, publicOnly: true, estimatedTotal: estimated }),
+			nextCursor: more ? sealCursor(binding, ctx, String(nextSkip)) : null,
+			completeness: compact({
+				hasMore: more || hitWindowCap,
+				truncated: hitWindowCap ? true : undefined,
+				reason: hitWindowCap ? ('items_cap' as const) : undefined,
+				hint: hitWindowCap
+					? 'Full-text search is capped at 1,000 hits per query; narrow query, kindsAny, authorsAny or idsAny.'
+					: undefined,
+				publicOnly: true,
+				estimatedTotal: estimated,
+			}),
 		};
 	},
 });
@@ -520,6 +545,8 @@ const hfFilterValues = definePtcTool({
 
 // ---------------------------------------------------------------- hf_hardware_flavors
 
+const JOB_ARCHS = ['amd64', 'arm64'] as const;
+
 const flavor = z
 	.object({
 		id: z.string().describe('Value for flavor.'),
@@ -539,6 +566,10 @@ const flavor = z
 			.nullable(),
 		unitCostUsd: z.number().optional(),
 		unitLabel: z.string().optional(),
+		availability: z
+			.string()
+			.optional()
+			.describe('Jobs queue status: available (seconds), low (minutes) or not_available.'),
 	})
 	.strict();
 
@@ -564,6 +595,7 @@ function flavorOf(entry: Json): z.infer<typeof flavor> | undefined {
 			: null,
 		unitCostUsd: num(entry.unitCostUSD),
 		unitLabel: str(entry.unitLabel, 50),
+		availability: str(entry.availability, 50),
 	});
 }
 
@@ -572,28 +604,42 @@ const hfHardwareFlavors = definePtcTool({
 	family: 'discovery',
 	title: 'Hugging Face GPU/CPU hardware flavors and prices',
 	description:
-		'List Hugging Face hardware flavors (GPU, CPU compute tiers) for Jobs or Spaces. Returns flavor IDs with accelerator model, GPU memory (VRAM), CPU, RAM, disk and USD cost per time unit when supplied. Use the Jobs catalog for sandbox flavor selection too. GPU examples include T4, L4 and A100; the live catalog governs flavors and prices.',
+		'List Hugging Face hardware flavors (GPU, CPU compute tiers) for Jobs or Spaces. Returns flavor IDs with accelerator model, GPU memory (VRAM), CPU, RAM, disk, USD cost per time unit and live Jobs availability when supplied. Use the Jobs catalog for sandbox flavor selection too. GPU examples include T4, L4 and A100; the live catalog governs flavors and prices.',
 	input: z
 		.object({
 			scope: z
 				.enum(['spaces', 'jobs'])
 				.default('jobs')
 				.describe('Catalog: "jobs" (flavor for Jobs/sandboxes) or "spaces" (Space hardware).'),
+			arch: z.enum(JOB_ARCHS).optional().describe('CPU architecture for Jobs availability (default amd64; jobs only).'),
 		})
 		.strict(),
 	output: z
-		.object({ scope: z.enum(['spaces', 'jobs']), items: z.array(flavor).max(200), returnedCount: z.number().int() })
+		.object({
+			scope: z.enum(['spaces', 'jobs']),
+			arch: z.enum(JOB_ARCHS).optional(),
+			items: z.array(flavor).max(200),
+			returnedCount: z.number().int(),
+		})
 		.strict(),
 	access: 'anonymous',
 	annotations: READ_ONLY,
 	async run(input, ctx) {
-		const { data } = await hubFetch({ path: `/api/${input.scope}/hardware`, subject: 'hardware catalog' }, ctx);
+		if (input.arch && input.scope !== 'jobs')
+			throw new PtcError('INVALID_ARGUMENT', 'arch is not used with scope="spaces".');
+		const params = input.arch ? new URLSearchParams({ arch: input.arch }) : undefined;
+		const { data } = await hubFetch({ path: `/api/${input.scope}/hardware`, params, subject: 'hardware catalog' }, ctx);
 		if (!Array.isArray(data))
 			throw new PtcError('UPSTREAM_RESPONSE', 'hardware catalog: unexpected upstream response.');
 		const items = records(data)
 			.flatMap((entry) => flavorOf(entry) ?? [])
 			.slice(0, 200);
-		return { scope: input.scope, items, returnedCount: items.length };
+		return {
+			scope: input.scope,
+			...(input.scope === 'jobs' ? { arch: input.arch ?? 'amd64' } : {}),
+			items,
+			returnedCount: items.length,
+		};
 	},
 });
 
@@ -602,7 +648,7 @@ const hfHardwareFlavors = definePtcTool({
 const bucketRecord = z
 	.object({
 		...itemFields,
-		private: z.boolean().optional(),
+		visibility: z.string().optional().describe('public or private.'),
 		size: z.number().optional().describe('Bytes.'),
 		numFiles: z.number().optional(),
 		createdAt: z.string().optional(),
@@ -648,7 +694,9 @@ const hfBucketsList = definePtcTool({
 			return [
 				compact({
 					...repoItem('bucket', id),
-					private: typeof entry.private === 'boolean' ? entry.private : undefined,
+					visibility:
+						str(entry.visibility, 32) ??
+						(typeof entry.private === 'boolean' ? (entry.private ? 'private' : 'public') : undefined),
 					size: num(entry.size),
 					numFiles: num(entry.totalFiles),
 					createdAt: str(entry.createdAt, 64),

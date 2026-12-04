@@ -60,7 +60,10 @@ async function whoami(ctx: PtcContext): Promise<z.input<typeof whoamiOutput>> {
 const createInput = z
 	.object({
 		repo: refSchema.describe('New repository, e.g. hf://spaces/OWNER/NAME (bare OWNER/NAME = model).'),
-		private: z.boolean().optional().describe("Visibility (default public, or the source's when duplicating)."),
+		visibility: z
+			.enum(['public', 'private', 'protected'])
+			.optional()
+			.describe("Visibility; 'protected' is Spaces-only (default org/public, or source's)."),
 		sdk: z
 			.enum(['gradio', 'docker', 'static'])
 			.optional()
@@ -150,6 +153,9 @@ async function repoCreate(input: z.output<typeof createInput>, ctx: PtcContext):
 	if ((input.sdk || input.flavor) && target.kind !== 'space') {
 		throw new PtcError('INVALID_ARGUMENT', 'sdk and flavor are only valid for Spaces.');
 	}
+	if (input.visibility === 'protected' && target.kind !== 'space') {
+		throw new PtcError('INVALID_ARGUMENT', 'visibility "protected" is only supported for Spaces.');
+	}
 	if (source) {
 		if (source.kind === 'bucket' || target.kind === 'bucket') {
 			throw new PtcError('UNSUPPORTED', 'buckets cannot be duplicated.');
@@ -166,7 +172,7 @@ async function repoCreate(input: z.output<typeof createInput>, ctx: PtcContext):
 		result = await new CreateRepoTool(token, undefined, ctx.signal).create({
 			uri: repoUri(target.kind, target.id),
 			...(source ? { source_uri: repoUri(source.kind, source.id) } : {}),
-			...(input.private !== undefined ? { private: input.private } : {}),
+			...(input.visibility !== undefined ? { visibility: input.visibility } : {}),
 			...(input.sdk ? { sdk: input.sdk } : {}),
 			...(input.flavor ? { hardware: input.flavor } : {}),
 		});
@@ -461,7 +467,7 @@ export const ACCOUNT_TOOLS: readonly PtcTool[] = [
 		family: 'account',
 		title: 'Create or duplicate a Hugging Face repository',
 		description:
-			'Create Hugging Face repositories (model, dataset, Space) or a storage bucket by owner and name. Duplicate an existing model, dataset or Space into the same repository type. Choose public or private visibility, a Gradio, Docker or static app SDK, and optional Space GPU hardware. Returns the repository ID, URI and URL. Paid Space hardware bills the owner from creation.',
+			'Create Hugging Face repositories (model, dataset, Space) or a storage bucket by owner and name. Duplicate an existing model, dataset or Space into the same repository type. Choose public, private or Space protected visibility, a Gradio, Docker or static app SDK, and optional Space GPU hardware. Returns the repository ID, URI and URL. Paid Space hardware bills the owner from creation.',
 		input: createInput,
 		output: createOutput,
 		access: 'canCreateRepos',

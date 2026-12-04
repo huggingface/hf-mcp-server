@@ -21,6 +21,9 @@ describe('text-file-policy', () => {
 		expect(classifyTextFilePath('scripts/build.py')).toBe('text');
 		expect(classifyTextFilePath('weights/model.safetensors')).toBe('binary');
 		expect(classifyTextFilePath('weights/model.gguf')).toBe('binary');
+		expect(classifyTextFilePath('model.aimodel/weights.mlirb')).toBe('binary');
+		expect(classifyTextFilePath('weights/model.mlmodel')).toBe('binary');
+		expect(classifyTextFilePath('weights/model.pte')).toBe('binary');
 	});
 
 	it('treats extensionless repository metadata names as text', () => {

@@ -40,22 +40,11 @@ async function listing<T, P extends ListingPath>(
 	} catch {
 		throw new PtcError('UPSTREAM_RESPONSE', 'malformed upstream metadata or output contract violation.');
 	}
-	// The Hub builds dotted row-count sort cursors from a literal property,
-	// silently jumping to null rows. Never advertise that unsafe continuation.
-	const rowPaginationBlocked =
-		path === '/api/datasets' && params.get('sort') === 'datasetsServerInfo.numRows' && page.nextCursor !== null;
-	const nextCursor = rowPaginationBlocked ? null : page.nextCursor;
 	return {
 		items,
-		nextCursor: nextCursor,
+		nextCursor: page.nextCursor,
 		returnedCount: items.length,
-		completeness: rowPaginationBlocked
-			? {
-					hasMore: true,
-					reason: 'row_sort_cursor' as const,
-					hint: 'The Hub row-sort cursor can skip datasets: narrow filters, raise limit (max 100) or sort otherwise.',
-				}
-			: { hasMore: nextCursor !== null },
+		completeness: { hasMore: page.nextCursor !== null },
 	};
 }
 

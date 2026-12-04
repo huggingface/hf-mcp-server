@@ -417,7 +417,7 @@ describe('hf_repo_create', () => {
 		expect(createCtor).toHaveBeenCalledWith(TOKEN, undefined, controller.signal);
 		expect(createMock).toHaveBeenCalledWith({
 			uri: 'hf://spaces/alice/app',
-			private: true,
+			visibility: 'private',
 			sdk: 'gradio',
 			hardware: 'zero-a10g',
 		});
@@ -449,6 +449,37 @@ describe('hf_repo_create', () => {
 			source: { id: 'acme/app', kind: 'space' },
 			copyStatus: { pending: true, numFiles: 10, filesCopied: 3 },
 		});
+	});
+
+	it('passes visibility and maps the legacy boolean private onto it', async () => {
+		createMock.mockResolvedValue({ action: 'created', uri: 'hf://spaces/alice/app', repo: 'alice/app' });
+		await callPtcTool(
+			tool('hf_repo_create'),
+			{ repo: 'hf://spaces/alice/app', visibility: 'protected' },
+			{ hfToken: TOKEN }
+		);
+		expect(createMock).toHaveBeenLastCalledWith({ uri: 'hf://spaces/alice/app', visibility: 'protected' });
+		await callPtcTool(tool('hf_repo_create'), { repo: 'alice/m', private: true }, { hfToken: TOKEN });
+		expect(createMock).toHaveBeenLastCalledWith({ uri: 'hf://models/alice/m', visibility: 'private' });
+		await callPtcTool(tool('hf_repo_create'), { repo: 'alice/m', private: false }, { hfToken: TOKEN });
+		expect(createMock).toHaveBeenLastCalledWith({ uri: 'hf://models/alice/m', visibility: 'public' });
+		// Omitted: the Hub applies the owner's default visibility.
+		await callPtcTool(tool('hf_repo_create'), { repo: 'alice/m' }, { hfToken: TOKEN });
+		expect(createMock).toHaveBeenLastCalledWith({ uri: 'hf://models/alice/m' });
+	});
+
+	it('rejects protected visibility for non-Spaces and conflicting private', async () => {
+		await expect(
+			callPtcTool(tool('hf_repo_create'), { repo: 'hf://models/alice/m', visibility: 'protected' }, { hfToken: TOKEN })
+		).rejects.toMatchObject({ code: 'INVALID_ARGUMENT' });
+		await expect(
+			callPtcTool(
+				tool('hf_repo_create'),
+				{ repo: 'hf://spaces/alice/app', visibility: 'public', private: true },
+				{ hfToken: TOKEN }
+			)
+		).rejects.toMatchObject({ code: 'INVALID_ARGUMENT' });
+		expect(createMock).not.toHaveBeenCalled();
 	});
 
 	it('accepts the pre-rename argument names uri and hardware', async () => {

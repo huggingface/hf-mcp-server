@@ -305,6 +305,50 @@ describe('PTC naming aliases (NAMING-SPEC R16)', () => {
 			kindsAny: ['model'],
 		});
 	});
+
+	it('maps compute and visibility aliases (arch, schedulingTimeoutSeconds, boolean private, fields private)', () => {
+		const computeSchema = z
+			.object({
+				arch: z.enum(['amd64', 'arm64']).optional(),
+				schedulingTimeoutSeconds: z.number().int().min(5).max(86_400).optional(),
+			})
+			.strict();
+		expect(normalizePtcArguments(computeSchema, { architecture: 'ARM64', schedulingTimeout: 120 })).toEqual({
+			arch: 'arm64',
+			schedulingTimeoutSeconds: 120,
+		});
+		expect(normalizePtcArguments(computeSchema, { cpu_arch: 'amd64', pending_timeout: 300 })).toEqual({
+			arch: 'amd64',
+			schedulingTimeoutSeconds: 300,
+		});
+
+		const createSchema = z
+			.object({
+				repo: z.string(),
+				visibility: z.enum(['public', 'private', 'protected']).optional(),
+			})
+			.strict();
+		expect(normalizePtcArguments(createSchema, { repo: 'o/m', private: true })).toEqual({
+			repo: 'o/m',
+			visibility: 'private',
+		});
+		expect(normalizePtcArguments(createSchema, { repo: 'o/m', private: false })).toEqual({
+			repo: 'o/m',
+			visibility: 'public',
+		});
+		expect(() => normalizePtcArguments(createSchema, { repo: 'o/m', visibility: 'protected', private: true })).toThrow(
+			/pass visibility, not both visibility and private/
+		);
+
+		const fieldsSchema = z
+			.object({
+				fields: z.array(z.enum(['likes', 'visibility'])).optional(),
+			})
+			.strict();
+		expect(normalizePtcArguments(fieldsSchema, { fields: ['private', 'likes'] })).toEqual({
+			fields: ['visibility', 'likes'],
+		});
+	});
 });
 
 describe('PTC argument errors', () => {
