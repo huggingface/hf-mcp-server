@@ -68,9 +68,10 @@ import {
 	checkKnownTagsAgainstMemo,
 	definitionTagsMemoKey,
 	definitionTagsPolicy,
+	hasDiscoverTagClaim,
 	hasKnownTags,
 	type DefinitionTagsPolicy,
-	type StaleTags,
+	type TagMismatchData,
 } from '../definition-tags/index.js';
 import type { AppSettings } from '../../shared/settings.js';
 import { getErrorLogFields } from '../utils/observability.js';
@@ -1067,26 +1068,39 @@ export class StatelessHttpTransport extends BaseTransport {
 			clientName?: string;
 			protocolVersion?: string;
 		}
-	): { policy?: DefinitionTagsPolicy; checkedCall: boolean; stale?: StaleTags } {
+	): { policy?: DefinitionTagsPolicy; checkedCall: boolean; stale?: TagMismatchData } {
 		const base = definitionTagsPolicy(headers);
 		if (!base) return { checkedCall: false };
+		// For skills-dependent (non-PTC) selections, always verify `server/discover`
+		// claims on the full path so an in-flight skills catalog reload can never
+		// bypass capability verification; keep the memo fast path for list/primitive calls.
+		const bypassMemoForDiscover = !isPtcProfile(headers) && hasDiscoverTagClaim(requestBody);
 		const capabilityFingerprint = authCapabilitiesFingerprint(context.capabilities);
-		const memoKey = definitionTagsMemoKey({
-			headers,
-			salt: base.salt,
-			userName: context.userName,
-			capabilityFingerprint,
-			clientName: context.clientName,
-			protocolVersion: context.protocolVersion,
-			disabledTools: process.env.DISABLE_TOOLS,
-			eventsEnabled: jobEventsEnabled(),
-		});
+		const memoKey = bypassMemoForDiscover
+			? undefined
+			: definitionTagsMemoKey({
+					headers,
+					salt: base.salt,
+					userName: context.userName,
+					capabilityFingerprint,
+					clientName: context.clientName,
+					protocolVersion: context.protocolVersion,
+					disabledTools: process.env.DISABLE_TOOLS,
+					eventsEnabled: jobEventsEnabled(),
+				});
 		const policy: DefinitionTagsPolicy = memoKey === undefined ? base : { ...base, memoKey };
+		if (policy.mode === 'ignore') return { policy, checkedCall: false };
 		if (!hasKnownTags(requestBody)) return { policy, checkedCall: false };
 		if (memoKey === undefined) return { policy, checkedCall: true };
 		const verdict = checkKnownTagsAgainstMemo(requestBody, memoKey);
 		if (verdict.kind === 'match') return { policy: { ...policy, verified: true }, checkedCall: false };
-		if (verdict.kind === 'stale') return { policy, checkedCall: true, stale: verdict.staleTags };
+		if (verdict.kind === 'accept-stale') {
+			return {
+				policy: { ...policy, verified: true, acceptedStaleTags: verdict.staleTags },
+				checkedCall: false,
+			};
+		}
+		if (verdict.kind === 'stale') return { policy, checkedCall: true, stale: verdict.data };
 		return { policy, checkedCall: true };
 	}
 
