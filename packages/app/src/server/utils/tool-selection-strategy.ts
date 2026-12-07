@@ -62,7 +62,7 @@ interface ToolSelectionResult {
  *
  * ## Precedence for Built-in Tools
  *
- * 1. PTC isolated profile (`bouquet=ptc|codemode|openaiptc`)
+ * 1. PTC isolated profile (`bouquet=ptc|codemode|openaiptc|bench`)
  * 2. BOUQUET_OVERRIDE (`?bouquet=<name>`) - narrows to preset, intersected with auth capabilities
  * 3. MIX (`?mix=<name>`) + base tools - intersected with auth capabilities
  * 4. Scope-driven default tools (+ any experimental flags / explicit userSettings) - intersected with auth capabilities

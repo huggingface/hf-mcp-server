@@ -41,7 +41,7 @@ const num = (value: number) => value.toLocaleString();
 const pct = (part: number, total: number) => (total ? `${((part / total) * 100).toFixed(1)}%` : '—');
 const sum = (values: number[]) => values.reduce((total, value) => total + value, 0);
 
-const BOUQUET_ORDER: readonly PtcBouquet[] = ['ptc', 'openaiptc', 'codemode'];
+const BOUQUET_ORDER: readonly PtcBouquet[] = ['ptc', 'openaiptc', 'codemode', 'bench'];
 const TOOL_TABS = ['all', ...BOUQUET_ORDER] as const;
 type ToolTab = (typeof TOOL_TABS)[number];
 
@@ -442,7 +442,7 @@ const CLIENT_COLUMNS: ColumnDef<ClientRow>[] = [
 	numberColumn('anonymous', 'Anonymous', (row) => row.anonymousRequests),
 ];
 
-/** PTC bouquet (?bouquet=ptc, ?bouquet=openaiptc, ?bouquet=codemode) usage since server start. */
+/** PTC bouquet (?bouquet=ptc, ?bouquet=openaiptc, ?bouquet=codemode, ?bouquet=bench) usage since server start. */
 export function PtcMetricsCard() {
 	const { data, error } = useSWR<PtcMetricsResponse>('/api/ptc-metrics', fetcher, { refreshInterval: 5000 });
 	const [tab, setTab] = useState<ToolTab>('all');
@@ -659,7 +659,7 @@ export function PtcMetricsCard() {
 				<CardContent className="space-y-3">
 					<SectionHeader
 						title="Bouquet breakdown"
-						description="Usage split by served PTC bouquet alias (?bouquet=ptc, ?bouquet=openaiptc, ?bouquet=codemode)."
+						description="Usage split by served PTC bouquet alias (?bouquet=ptc, ?bouquet=openaiptc, ?bouquet=codemode, ?bouquet=bench)."
 					/>
 					<Table className="min-w-[760px]">
 						<TableHeader>
@@ -697,7 +697,7 @@ export function PtcMetricsCard() {
 				<CardContent className="space-y-3">
 					<SectionHeader
 						title="Clients using the PTC bouquet"
-						description="MCP clients (name@version from initialize) that sent requests with ?bouquet=ptc, ?bouquet=openaiptc, or ?bouquet=codemode."
+						description="MCP clients (name@version from initialize) that sent requests with ?bouquet=ptc, ?bouquet=openaiptc, ?bouquet=codemode, or ?bouquet=bench."
 					/>
 					{clientRows.length ? (
 						<DataTable

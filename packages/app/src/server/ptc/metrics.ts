@@ -52,6 +52,7 @@ function emptyState() {
 			ptc: emptyBouquetMetrics(),
 			codemode: emptyBouquetMetrics(),
 			openaiptc: emptyBouquetMetrics(),
+			bench: emptyBouquetMetrics(),
 		} as Record<PtcBouquet, PtcBouquetMetrics>,
 		tools: new Map<string, ToolCounter>(),
 		clients: new Map<string, PtcClientMetrics>(),
@@ -90,7 +91,7 @@ function clientEntry(client: Client, bouquet: PtcBouquet, now: string): PtcClien
 	return entry;
 }
 
-/** One MCP request served with a PTC bouquet (`ptc`, `codemode`, or `openaiptc`). */
+/** One MCP request served with a PTC bouquet (`ptc`, `codemode`, `openaiptc`, or `bench`). */
 export const recordPtcRequest = forward(
 	'ptc.recordRequest',
 	(client: Client, access: PtcAccessTier, bouquet: PtcBouquet = 'ptc'): void => {

@@ -1,5 +1,5 @@
 /** Served PTC bouquet names (`?bouquet=ptc` and its aliases). */
-export const PTC_BOUQUETS = ['ptc', 'codemode', 'openaiptc'] as const;
+export const PTC_BOUQUETS = ['ptc', 'codemode', 'openaiptc', 'bench'] as const;
 export type PtcBouquet = (typeof PTC_BOUQUETS)[number];
 
 export type PtcErrorBucket = 'server' | 'caller' | 'tool';
@@ -78,7 +78,7 @@ export interface PtcMetricsResponse {
 	toolErrors: number;
 	/** Requests by the access level that decided the listed tools. */
 	access: { anonymous: number; authenticated: number; write: number };
-	/** Usage split by served bouquet alias (ptc, codemode, openaiptc). */
+	/** Usage split by served bouquet alias (ptc, codemode, openaiptc, bench). */
 	bouquets: Record<PtcBouquet, PtcBouquetMetrics>;
 	tools: PtcToolMetrics[];
 	clients: PtcClientMetrics[];

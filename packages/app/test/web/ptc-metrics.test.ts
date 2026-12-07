@@ -93,6 +93,7 @@ function fixture(): PtcMetricsResponse {
 			}),
 			openaiptc: bouquet(),
 			codemode: bouquet(),
+			bench: bouquet(),
 		},
 		tools: [
 			tool({
