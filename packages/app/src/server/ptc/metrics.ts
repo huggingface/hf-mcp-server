@@ -1,10 +1,15 @@
 import { PTC_TOOLS, type PtcAccessTier } from '@llmindset/hf-mcp';
 import {
 	PTC_BOUQUETS,
+	PTC_SERIES_BUCKETS,
+	PTC_SERIES_BUCKET_MS,
+	ptcErrorBucket,
 	type PtcBouquet,
 	type PtcBouquetMetrics,
 	type PtcClientMetrics,
 	type PtcMetricsResponse,
+	type PtcTimeBucket,
+	type PtcTimeBucketCounts,
 	type PtcToolBouquetMetrics,
 } from '../../shared/ptc-metrics.js';
 import { forward } from '../cluster/ipc.js';
@@ -24,6 +29,15 @@ interface ToolCounter {
 interface Client {
 	name?: string;
 	version?: string;
+}
+
+interface SeriesSlot extends PtcTimeBucketCounts {
+	startMs: number;
+	byBouquet: Partial<Record<PtcBouquet, PtcTimeBucketCounts>>;
+}
+
+function emptySeriesSlot(startMs = 0): SeriesSlot {
+	return { startMs, calls: 0, server: 0, caller: 0, tool: 0, byBouquet: {} };
 }
 
 function emptyBouquetMetrics(): PtcBouquetMetrics {
@@ -57,6 +71,7 @@ function emptyState() {
 		tools: new Map<string, ToolCounter>(),
 		clients: new Map<string, PtcClientMetrics>(),
 		errorCodes: {} as Record<string, number>,
+		series: Array.from({ length: PTC_SERIES_BUCKETS }, () => emptySeriesSlot()),
 	};
 }
 
@@ -109,11 +124,31 @@ export const recordPtcRequest = forward(
 	}
 );
 
+function recordSeriesPoint(nowMs: number, bouquet: PtcBouquet, errorCode?: string): void {
+	const bucketIndex = Math.floor(nowMs / PTC_SERIES_BUCKET_MS);
+	const bucketStart = bucketIndex * PTC_SERIES_BUCKET_MS;
+	const slotIdx = bucketIndex % PTC_SERIES_BUCKETS;
+	let slot = state.series[slotIdx];
+	if (!slot || slot.startMs !== bucketStart) {
+		slot = emptySeriesSlot(bucketStart);
+		state.series[slotIdx] = slot;
+	}
+	slot.calls += 1;
+	const bSlot = slot.byBouquet[bouquet] ?? (slot.byBouquet[bouquet] = { calls: 0, server: 0, caller: 0, tool: 0 });
+	bSlot.calls += 1;
+	if (errorCode) {
+		const bucket = ptcErrorBucket(errorCode);
+		slot[bucket] += 1;
+		bSlot[bucket] += 1;
+	}
+}
+
 /** One PTC tool call. */
 export const recordPtcToolCall = forward(
 	'ptc.recordToolCall',
 	(client: Client, tool: string, durationMs: number, errorCode?: string, bouquet: PtcBouquet = 'ptc'): void => {
-		const now = new Date().toISOString();
+		const nowMs = Date.now();
+		const now = new Date(nowMs).toISOString();
 		const b = normalizeBouquet(bouquet);
 		const bMetrics = state.bouquets[b];
 		const counter: ToolCounter = state.tools.get(tool) ?? {
@@ -147,6 +182,7 @@ export const recordPtcToolCall = forward(
 			state.errorCodes[errorCode] = (state.errorCodes[errorCode] ?? 0) + 1;
 		}
 		state.tools.set(tool, counter);
+		recordSeriesPoint(nowMs, b, errorCode);
 	}
 );
 
@@ -184,6 +220,31 @@ export function getPtcMetrics(): PtcMetricsResponse {
 			},
 		])
 	) as Record<PtcBouquet, PtcBouquetMetrics>;
+	const latestBucketIndex = Math.floor(Date.now() / PTC_SERIES_BUCKET_MS);
+	const firstBucketIndex = latestBucketIndex - PTC_SERIES_BUCKETS + 1;
+	const series: PtcTimeBucket[] = [];
+	for (let i = 0; i < PTC_SERIES_BUCKETS; i += 1) {
+		const idx = firstBucketIndex + i;
+		const startMs = idx * PTC_SERIES_BUCKET_MS;
+		const slot = state.series[((idx % PTC_SERIES_BUCKETS) + PTC_SERIES_BUCKETS) % PTC_SERIES_BUCKETS];
+		if (slot && slot.startMs === startMs && slot.calls > 0) {
+			const byBouquet: Partial<Record<PtcBouquet, PtcTimeBucketCounts>> = {};
+			for (const b of PTC_BOUQUETS) {
+				const tb = slot.byBouquet[b];
+				if (tb && tb.calls > 0) byBouquet[b] = { ...tb };
+			}
+			series.push({
+				startMs,
+				calls: slot.calls,
+				server: slot.server,
+				caller: slot.caller,
+				tool: slot.tool,
+				byBouquet,
+			});
+		} else {
+			series.push({ startMs, calls: 0, server: 0, caller: 0, tool: 0 });
+		}
+	}
 	return {
 		startedAt: state.startedAt,
 		requests: state.requests,
@@ -196,6 +257,7 @@ export function getPtcMetrics(): PtcMetricsResponse {
 			.sort((a, b) => b.lastSeen.localeCompare(a.lastSeen))
 			.map((c) => ({ ...c, errorCodes: { ...c.errorCodes } })),
 		errorCodes: { ...state.errorCodes },
+		series,
 	};
 }
 

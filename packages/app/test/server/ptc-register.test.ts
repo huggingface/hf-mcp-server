@@ -4,7 +4,12 @@ import { callPtcTool, FULL_WRITE_CAPABILITIES, PtcError } from '@llmindset/hf-mc
 import { redactLoggedValue, registerPtcTools } from '../../src/server/ptc/register.js';
 import * as queryLogger from '../../src/server/utils/query-logger.js';
 import * as metrics from '../../src/server/ptc/metrics.js';
-import { bucketCounts, ptcErrorBucket } from '../../src/shared/ptc-metrics.js';
+import {
+	PTC_SERIES_BUCKETS,
+	PTC_SERIES_BUCKET_MS,
+	bucketCounts,
+	ptcErrorBucket,
+} from '../../src/shared/ptc-metrics.js';
 
 vi.mock('@llmindset/hf-mcp', async (importOriginal) => ({
 	...(await importOriginal<typeof import('@llmindset/hf-mcp')>()),
@@ -236,6 +241,57 @@ describe('PTC metrics aggregation & error taxonomy', () => {
 				UNKNOWN_FUTURE_CODE: 5,
 			})
 		).toEqual({ server: 8, caller: 5, tool: 4 });
+	});
+
+	it('tracks a 24h 5-minute rolling time series with bouquet breakdown and rollover', () => {
+		vi.useFakeTimers();
+		try {
+			const base = Date.UTC(2026, 11, 7, 10, 0, 0);
+			vi.setSystemTime(base);
+			metrics.resetPtcMetricsForTests();
+
+			metrics.recordPtcToolCall({ name: 'a' }, 'hf_models_search', 10, undefined, 'ptc');
+			metrics.recordPtcToolCall({ name: 'a' }, 'hf_models_search', 20, 'INVALID_ARGUMENT', 'ptc');
+			metrics.recordPtcToolCall({ name: 'b' }, 'hf_models_search', 30, 'INTERNAL', 'bench');
+
+			vi.setSystemTime(base + PTC_SERIES_BUCKET_MS);
+			metrics.recordPtcToolCall({ name: 'c' }, 'hf_models_search', 15, 'TOOL_ERROR', 'codemode');
+
+			const snap = metrics.getPtcMetrics();
+			expect(snap.series).toHaveLength(PTC_SERIES_BUCKETS);
+			const prev = snap.series[PTC_SERIES_BUCKETS - 2];
+			const curr = snap.series[PTC_SERIES_BUCKETS - 1];
+			expect(prev).toEqual({
+				startMs: base,
+				calls: 3,
+				server: 1,
+				caller: 1,
+				tool: 0,
+				byBouquet: {
+					ptc: { calls: 2, server: 0, caller: 1, tool: 0 },
+					bench: { calls: 1, server: 1, caller: 0, tool: 0 },
+				},
+			});
+			expect(curr).toEqual({
+				startMs: base + PTC_SERIES_BUCKET_MS,
+				calls: 1,
+				server: 0,
+				caller: 0,
+				tool: 1,
+				byBouquet: {
+					codemode: { calls: 1, server: 0, caller: 0, tool: 1 },
+				},
+			});
+
+			// Advance past 24h: old buckets roll off cleanly.
+			vi.setSystemTime(base + PTC_SERIES_BUCKETS * PTC_SERIES_BUCKET_MS);
+			const rolled = metrics.getPtcMetrics();
+			expect(rolled.series[0]?.startMs).toBe(base + PTC_SERIES_BUCKET_MS);
+			expect(rolled.series[0]?.calls).toBe(1);
+			expect(rolled.series[PTC_SERIES_BUCKETS - 1]?.calls).toBe(0);
+		} finally {
+			vi.useRealTimers();
+		}
 	});
 });
 

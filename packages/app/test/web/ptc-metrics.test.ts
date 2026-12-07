@@ -2,7 +2,13 @@ import * as React from 'react';
 import { renderToStaticMarkup } from 'react-dom/server';
 import { beforeEach, describe, expect, it, vi } from 'vitest';
 import type { ColumnDef } from '@tanstack/react-table';
-import type { PtcBouquetMetrics, PtcMetricsResponse, PtcToolMetrics } from '../../src/shared/ptc-metrics.js';
+import { PTC_SERIES_BUCKET_MS, PTC_SERIES_BUCKETS } from '../../src/shared/ptc-metrics.js';
+import type {
+	PtcBouquetMetrics,
+	PtcMetricsResponse,
+	PtcTimeBucket,
+	PtcToolMetrics,
+} from '../../src/shared/ptc-metrics.js';
 
 const { swr } = vi.hoisted(() => ({ swr: vi.fn() }));
 vi.mock('swr', () => ({ default: swr }));
@@ -43,7 +49,7 @@ vi.mock('../../src/web/components/data-table', async () => {
 		},
 	};
 });
-import { PtcMetricsCard } from '../../src/web/components/PtcMetricsCard.js';
+import { PtcMetricsCard, PtcSeriesChart } from '../../src/web/components/PtcMetricsCard.js';
 
 const now = new Date().toISOString();
 
@@ -73,6 +79,37 @@ function tool(overrides: Partial<PtcToolMetrics>): PtcToolMetrics {
 		...overrides,
 	};
 }
+
+/** 288 empty 5m buckets ending now, with `populated` keyed by buckets-ago (0 = current bucket). */
+function series(populated: Record<number, PtcTimeBucket['byBouquet']> = {}): PtcTimeBucket[] {
+	const latest = Math.floor(Date.now() / PTC_SERIES_BUCKET_MS);
+	return Array.from({ length: PTC_SERIES_BUCKETS }, (_, i) => {
+		const ago = PTC_SERIES_BUCKETS - 1 - i;
+		const byBouquet = populated[ago];
+		const bucket: PtcTimeBucket = {
+			startMs: (latest - ago) * PTC_SERIES_BUCKET_MS,
+			calls: 0,
+			server: 0,
+			caller: 0,
+			tool: 0,
+		};
+		if (!byBouquet) return bucket;
+		for (const counts of Object.values(byBouquet)) {
+			bucket.calls += counts.calls;
+			bucket.server += counts.server;
+			bucket.caller += counts.caller;
+			bucket.tool += counts.tool;
+		}
+		return { ...bucket, byBouquet };
+	});
+}
+
+const defaultSeries = () =>
+	series({
+		0: { ptc: { calls: 10, server: 1, caller: 2, tool: 0 }, bench: { calls: 4, server: 0, caller: 0, tool: 1 } },
+		20: { openaiptc: { calls: 30, server: 3, caller: 0, tool: 0 } },
+		200: { bench: { calls: 100, server: 0, caller: 7, tool: 0 } },
+	});
 
 function fixture(): PtcMetricsResponse {
 	const errorCodes = { UPSTREAM_HTTP: 30, INTERNAL: 2, NOT_FOUND: 50, TOOL_ERROR: 5 };
@@ -124,6 +161,7 @@ function fixture(): PtcMetricsResponse {
 			},
 		],
 		errorCodes,
+		series: defaultSeries(),
 	};
 }
 
@@ -183,5 +221,49 @@ describe('PtcMetricsCard', () => {
 		expect(html).toContain('claude-code');
 		expect(html).toContain('All families');
 		expect(html).toContain('All bouquets');
+	});
+
+	it('renders the 24h volume & error rate chart by default in 15m buckets', () => {
+		const html = render();
+		expect(html).toContain('Volume &amp; error rate');
+		expect(html).toContain('data-buckets="96"');
+		expect(html).toContain('Last 24h: 144 calls · 4 server errs (2.8%) · 9 caller · 1 space');
+		expect(html).toContain('aria-label="Calls per bucket"');
+		expect(html).toContain('aria-label="Error rate per bucket"');
+		expect(html).toContain('started just now');
+		expect(html).toContain('>now</span>');
+	});
+
+	it('switches between 1h, 6h and 24h windows', () => {
+		const chart = (defaultRange: '1h' | '6h' | '24h') =>
+			renderToStaticMarkup(
+				React.createElement(PtcSeriesChart, {
+					series: defaultSeries(),
+					startedAt: new Date(0).toISOString(),
+					tab: 'all',
+					onTabChange: () => {},
+					defaultRange,
+				})
+			);
+		const hour = chart('1h');
+		expect(hour).toContain('data-buckets="12"');
+		expect(hour).toContain('Last 1h: 14 calls · 1 server errs (7.1%) · 2 caller · 1 space');
+		expect(hour).not.toContain('started');
+		const sixHours = chart('6h');
+		expect(sixHours).toContain('data-buckets="72"');
+		expect(sixHours).toContain('Last 6h: 44 calls · 4 server errs (9.1%) · 2 caller · 1 space');
+		expect(chart('24h')).toContain('data-buckets="96"');
+	});
+
+	it('scopes the chart to the active bouquet', () => {
+		const html = renderToStaticMarkup(
+			React.createElement(PtcSeriesChart, {
+				series: defaultSeries(),
+				startedAt: now,
+				tab: 'bench',
+				onTabChange: () => {},
+			})
+		);
+		expect(html).toContain('Last 24h (bench): 104 calls · 0 server errs (0.0%) · 7 caller · 1 space');
 	});
 });

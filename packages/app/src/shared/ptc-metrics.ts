@@ -29,6 +29,21 @@ export function bucketCounts(codes: Record<string, number>): Record<PtcErrorBuck
 	return counts;
 }
 
+export const PTC_SERIES_BUCKET_MS = 5 * 60 * 1000;
+export const PTC_SERIES_BUCKETS = 288; // 24 hours at 5-minute resolution
+
+export interface PtcTimeBucketCounts {
+	calls: number;
+	server: number;
+	caller: number;
+	tool: number;
+}
+
+export interface PtcTimeBucket extends PtcTimeBucketCounts {
+	startMs: number;
+	byBouquet?: Partial<Record<PtcBouquet, PtcTimeBucketCounts>>;
+}
+
 export interface PtcToolBouquetMetrics {
 	calls: number;
 	errors: number;
@@ -83,4 +98,6 @@ export interface PtcMetricsResponse {
 	tools: PtcToolMetrics[];
 	clients: PtcClientMetrics[];
 	errorCodes: Record<string, number>;
+	/** Rolling 24h time series at 5-minute resolution (288 buckets, oldest to newest). */
+	series: PtcTimeBucket[];
 }

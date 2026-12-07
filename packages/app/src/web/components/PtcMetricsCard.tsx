@@ -1,13 +1,16 @@
 import { useCallback, useMemo, useState } from 'react';
+import type { MouseEvent } from 'react';
 import useSWR from 'swr';
 import type { ColumnDef } from '@tanstack/react-table';
 import { Boxes, ChevronDown, ChevronRight, Code2, TriangleAlert, Users, X } from 'lucide-react';
-import { bucketCounts, ptcErrorBucket } from '../../shared/ptc-metrics.js';
+import { bucketCounts, PTC_SERIES_BUCKET_MS, PTC_SERIES_BUCKETS, ptcErrorBucket } from '../../shared/ptc-metrics.js';
 import type {
 	PtcBouquet,
 	PtcBouquetMetrics,
 	PtcErrorBucket,
 	PtcMetricsResponse,
+	PtcTimeBucket,
+	PtcTimeBucketCounts,
 	PtcToolMetrics,
 } from '../../shared/ptc-metrics.js';
 import { formatCompactNumber } from '../lib/dashboard-utils';
@@ -442,6 +445,358 @@ const CLIENT_COLUMNS: ColumnDef<ClientRow>[] = [
 	numberColumn('anonymous', 'Anonymous', (row) => row.anonymousRequests),
 ];
 
+function BouquetTabs({ value, onChange }: { value: ToolTab; onChange: (tab: ToolTab) => void }) {
+	return (
+		<Tabs value={value} onValueChange={(next) => onChange(TOOL_TABS.find((t) => t === next) ?? 'all')}>
+			<TabsList>
+				{TOOL_TABS.map((t) => (
+					<TabsTrigger key={t} value={t} className="px-3">
+						{t === 'all' ? 'All' : t}
+					</TabsTrigger>
+				))}
+			</TabsList>
+		</Tabs>
+	);
+}
+
+/** `1h`/`6h` show raw 5m buckets; `24h` rolls up groups of 3 into 15m buckets. */
+const SERIES_RANGES = {
+	'1h': { buckets: 12, group: 1 },
+	'6h': { buckets: 72, group: 1 },
+	'24h': { buckets: PTC_SERIES_BUCKETS, group: 3 },
+} as const;
+type SeriesRange = keyof typeof SERIES_RANGES;
+const SERIES_RANGE_IDS: readonly SeriesRange[] = ['1h', '6h', '24h'];
+const COUNT_KEYS = ['calls', 'server', 'caller', 'tool'] as const;
+const VOLUME_H = 76;
+const RATE_H = 60;
+
+interface SeriesPoint extends PtcTimeBucketCounts {
+	startMs: number;
+	endMs: number;
+}
+
+/** The last `range` of the 5m series, scoped to a bouquet and rolled up into chart buckets. */
+function seriesPoints(series: readonly PtcTimeBucket[], tab: ToolTab, range: SeriesRange): SeriesPoint[] {
+	const { buckets, group } = SERIES_RANGES[range];
+	const points: SeriesPoint[] = [];
+	let point: SeriesPoint | undefined;
+	for (const [i, bucket] of series.slice(-buckets).entries()) {
+		if (!point || i % group === 0) {
+			point = { startMs: bucket.startMs, endMs: 0, calls: 0, server: 0, caller: 0, tool: 0 };
+			points.push(point);
+		}
+		point.endMs = bucket.startMs + PTC_SERIES_BUCKET_MS;
+		const counts = tab === 'all' ? bucket : bucket.byBouquet?.[tab];
+		if (counts) for (const key of COUNT_KEYS) point[key] += counts[key];
+	}
+	return points;
+}
+
+const hhmm = (ms: number) => new Date(ms).toLocaleTimeString([], { hour: '2-digit', minute: '2-digit', hour12: false });
+
+/** Polyline runs over consecutive buckets with calls (gaps break the line); a lone bucket becomes a short dash. */
+function rateRuns(rates: (number | null)[], y: (rate: number) => number): [number, number][][] {
+	const runs: [number, number][][] = [];
+	let run: [number, number][] | null = null;
+	for (const [i, rate] of rates.entries()) {
+		if (rate === null) {
+			run = null;
+			continue;
+		}
+		if (!run) runs.push((run = []));
+		run.push([i + 0.5, y(rate)]);
+	}
+	return runs.map((r) =>
+		r.length > 1
+			? r
+			: r.flatMap(([x, ry]): [number, number][] => [
+					[x - 0.4, ry],
+					[x + 0.4, ry],
+				])
+	);
+}
+
+const svgPoints = (run: [number, number][]) => run.map(([x, y]) => `${x.toString()},${y.toString()}`).join(' ');
+
+/** Stacked bar segments bottom-up (ok, caller, space, server); server errors always keep a visible sliver. */
+function barSegments(p: SeriesPoint, scale: number) {
+	const serverH = p.server ? Math.max(2, p.server * scale) : 0;
+	const okH = Math.max(0, (p.calls - p.server - p.caller - p.tool) * scale - (serverH - p.server * scale));
+	const segments = [
+		{ h: okH, className: 'fill-blue-500/50' },
+		{ h: p.caller * scale, className: 'fill-amber-500' },
+		{ h: p.tool * scale, className: 'fill-violet-500' },
+		{ h: serverH, className: 'fill-red-600' },
+	];
+	let base = VOLUME_H;
+	return segments.map((segment) => ({ ...segment, y: (base -= segment.h) }));
+}
+
+function CountPct({
+	label,
+	value,
+	calls,
+	className,
+}: {
+	label: string;
+	value: number;
+	calls: number;
+	className: string;
+}) {
+	return (
+		<span className={value ? className : 'text-muted-foreground'}>
+			{label} {num(value)} · {pct(value, calls)}
+		</span>
+	);
+}
+
+/** Rolling call volume and error rate from the 5m series, scoped by the shared bouquet tab. */
+export function PtcSeriesChart({
+	series,
+	startedAt,
+	tab,
+	onTabChange,
+	defaultRange = '24h',
+}: {
+	series: readonly PtcTimeBucket[];
+	startedAt: string;
+	tab: ToolTab;
+	onTabChange: (tab: ToolTab) => void;
+	defaultRange?: SeriesRange;
+}) {
+	const [range, setRange] = useState<SeriesRange>(defaultRange);
+	const [hover, setHover] = useState<number | null>(null);
+
+	const points = seriesPoints(series, tab, range);
+	const n = Math.max(1, points.length);
+	const total = { calls: 0, server: 0, caller: 0, tool: 0 };
+	for (const p of points) for (const key of COUNT_KEYS) total[key] += p[key];
+
+	const scale = (VOLUME_H - 2) / Math.max(1, ...points.map((p) => p.calls));
+	const serverRates = points.map((p) => (p.calls ? (p.server / p.calls) * 100 : null));
+	const totalRates = points.map((p) => (p.calls ? ((p.server + p.caller + p.tool) / p.calls) * 100 : null));
+	const rateMax = Math.min(100, Math.max(5, Math.ceil(Math.max(0, ...totalRates.map((r) => r ?? 0)) / 5) * 5));
+	const rateY = (rate: number) => RATE_H - 1 - (rate / rateMax) * (RATE_H - 3);
+	const serverRuns = rateRuns(serverRates, rateY);
+
+	// Buckets that ended before this process started have no data rather than zero traffic.
+	const startedMs = new Date(startedAt).getTime();
+	const preStart = points.filter((p) => p.endMs < startedMs).length;
+	const hovered = hover === null ? undefined : points[hover];
+	const first = points[0];
+	const last = points[points.length - 1];
+	const ticks =
+		first && last ? [0, 0.25, 0.5, 0.75, 1].map((f) => first.startMs + f * (last.endMs - first.startMs)) : [];
+
+	const onMove = (event: MouseEvent<HTMLDivElement>) => {
+		const rect = event.currentTarget.getBoundingClientRect();
+		setHover(Math.min(n - 1, Math.max(0, Math.floor(((event.clientX - rect.left) / rect.width) * n))));
+	};
+	const overlays = (height: number) => (
+		<>
+			{preStart > 0 && (
+				<>
+					<rect x={0} y={0} width={preStart} height={height} className="fill-muted" />
+					<line
+						x1={preStart}
+						x2={preStart}
+						y1={0}
+						y2={height}
+						strokeDasharray="3 3"
+						vectorEffect="non-scaling-stroke"
+						className="stroke-muted-foreground/50"
+					/>
+				</>
+			)}
+			{hovered && <rect x={hover ?? 0} y={0} width={1} height={height} className="fill-foreground/10" />}
+		</>
+	);
+	const svgProps = (height: number, label: string) => ({
+		viewBox: `0 0 ${n.toString()} ${height.toString()}`,
+		preserveAspectRatio: 'none',
+		role: 'img',
+		'aria-label': label,
+		className: 'block w-full',
+		style: { height },
+	});
+
+	return (
+		<Card>
+			<CardContent className="space-y-3">
+				<SectionHeader
+					title="Volume & error rate"
+					description={`Last ${range}${tab === 'all' ? '' : ` (${tab})`}: ${num(total.calls)} calls · ${num(total.server)} server errs (${pct(total.server, total.calls)}) · ${num(total.caller)} caller · ${num(total.tool)} space`}
+					aside={
+						<div className="flex flex-wrap items-center gap-2">
+							<Tabs
+								value={range}
+								onValueChange={(value) => setRange(SERIES_RANGE_IDS.find((r) => r === value) ?? '24h')}
+							>
+								<TabsList>
+									{SERIES_RANGE_IDS.map((r) => (
+										<TabsTrigger key={r} value={r} className="px-2.5">
+											{r}
+										</TabsTrigger>
+									))}
+								</TabsList>
+							</Tabs>
+							<BouquetTabs value={tab} onChange={onTabChange} />
+						</div>
+					}
+				/>
+				<div className="space-y-1">
+					<div
+						className="cursor-crosshair space-y-1"
+						data-buckets={points.length}
+						onMouseMove={onMove}
+						onMouseLeave={() => setHover(null)}
+					>
+						<div className="pointer-events-none flex justify-between text-[10px] text-muted-foreground tabular-nums">
+							<span>Calls · max {num(Math.max(0, ...points.map((p) => p.calls)))}</span>
+							<span className="flex gap-2">
+								<span className="text-blue-500">■ ok</span>
+								<span className="text-amber-500">■ caller</span>
+								<span className="text-violet-500">■ space</span>
+								<span className="text-red-600">■ server</span>
+							</span>
+						</div>
+						<div className="relative border-b">
+							<svg {...svgProps(VOLUME_H, 'Calls per bucket')}>
+								{overlays(VOLUME_H)}
+								{points.map((p, i) =>
+									barSegments(p, scale).map((segment) =>
+										segment.h > 0 ? (
+											<rect
+												key={`${i.toString()}-${segment.className}`}
+												x={i + 0.1}
+												y={segment.y}
+												width={0.8}
+												height={segment.h}
+												className={segment.className}
+											/>
+										) : null
+									)
+								)}
+							</svg>
+							{preStart > 0 && (
+								<span
+									className={cn(
+										'pointer-events-none absolute -translate-y-1/2 px-1 text-[10px] whitespace-nowrap text-muted-foreground',
+										preStart / n > 0.15 && '-translate-x-full'
+									)}
+									style={{ left: `${((preStart / n) * 100).toString()}%`, top: VOLUME_H / 2 }}
+									title={new Date(startedAt).toLocaleString()}
+								>
+									started {ago(startedAt)}
+								</span>
+							)}
+						</div>
+						<div className="pointer-events-none flex justify-between text-[10px] text-muted-foreground tabular-nums">
+							<span>Error rate · 0–{rateMax}%</span>
+							<span className="flex gap-2">
+								<span className="text-red-600 dark:text-red-400">━ server</span>
+								<span>┅ total</span>
+							</span>
+						</div>
+						<div className="relative border-b">
+							<svg {...svgProps(RATE_H, 'Error rate per bucket')}>
+								{overlays(RATE_H)}
+								{[1, 5].map((rate) => (
+									<line
+										key={rate}
+										x1={0}
+										x2={n}
+										y1={rateY(rate)}
+										y2={rateY(rate)}
+										strokeDasharray="2 4"
+										vectorEffect="non-scaling-stroke"
+										className={rate === 5 ? 'stroke-red-400/50' : 'stroke-amber-400/50'}
+									/>
+								))}
+								{serverRuns.map((run) => (
+									<polygon
+										key={`area-${svgPoints(run)}`}
+										points={`${svgPoints(run)} ${(run[run.length - 1]?.[0] ?? 0).toString()},${RATE_H.toString()} ${(run[0]?.[0] ?? 0).toString()},${RATE_H.toString()}`}
+										className="fill-red-500/15"
+									/>
+								))}
+								{rateRuns(totalRates, rateY).map((run) => (
+									<polyline
+										key={`total-${svgPoints(run)}`}
+										points={svgPoints(run)}
+										fill="none"
+										strokeWidth={1.5}
+										strokeDasharray="4 3"
+										vectorEffect="non-scaling-stroke"
+										className="stroke-slate-400"
+									/>
+								))}
+								{serverRuns.map((run) => (
+									<polyline
+										key={`server-${svgPoints(run)}`}
+										points={svgPoints(run)}
+										fill="none"
+										strokeWidth={2}
+										strokeLinejoin="round"
+										vectorEffect="non-scaling-stroke"
+										className="stroke-red-600"
+									/>
+								))}
+							</svg>
+							{/* Skip the 1% label when it would collide with 5% on a tall scale. */}
+							{(rateY(1) - rateY(5) >= 10 ? [1, 5] : [5]).map((rate) => (
+								<span
+									key={rate}
+									className="pointer-events-none absolute left-1 -translate-y-1/2 text-[10px] leading-none text-muted-foreground"
+									style={{ top: rateY(rate) }}
+								>
+									{rate}%
+								</span>
+							))}
+						</div>
+					</div>
+					<div className="flex justify-between text-[10px] text-muted-foreground tabular-nums">
+						{ticks.map((ms, i) => (
+							<span key={i}>{i === ticks.length - 1 ? 'now' : hhmm(ms)}</span>
+						))}
+					</div>
+				</div>
+				<div className="flex min-h-5 flex-wrap gap-x-3 text-xs tabular-nums">
+					{hovered ? (
+						<>
+							<span className="font-medium">
+								{hhmm(hovered.startMs)}–{hhmm(hovered.endMs)}
+							</span>
+							<span>Calls {num(hovered.calls)}</span>
+							<CountPct
+								label="Server"
+								value={hovered.server}
+								calls={hovered.calls}
+								className="text-red-600 dark:text-red-400"
+							/>
+							<CountPct
+								label="Caller"
+								value={hovered.caller}
+								calls={hovered.calls}
+								className="text-amber-600 dark:text-amber-400"
+							/>
+							<CountPct
+								label="Space"
+								value={hovered.tool}
+								calls={hovered.calls}
+								className="text-violet-600 dark:text-violet-400"
+							/>
+						</>
+					) : (
+						<span className="text-muted-foreground">Hover for {SERIES_RANGES[range].group * 5}m bucket detail</span>
+					)}
+				</div>
+			</CardContent>
+		</Card>
+	);
+}
+
 /** PTC bouquet (?bouquet=ptc, ?bouquet=openaiptc, ?bouquet=codemode, ?bouquet=bench) usage since server start. */
 export function PtcMetricsCard() {
 	const { data, error } = useSWR<PtcMetricsResponse>('/api/ptc-metrics', fetcher, { refreshInterval: 5000 });
@@ -655,6 +1010,10 @@ export function PtcMetricsCard() {
 				/>
 			</div>
 
+			{Array.isArray(data.series) && data.series.length > 0 && (
+				<PtcSeriesChart series={data.series} startedAt={data.startedAt} tab={tab} onTabChange={setTab} />
+			)}
+
 			<Card>
 				<CardContent className="space-y-3">
 					<SectionHeader
@@ -726,15 +1085,7 @@ export function PtcMetricsCard() {
 						description="Calls per PTC tool. Expand a tool to see its sanitized PtcError codes."
 						aside={
 							<div className="flex flex-wrap items-center gap-2">
-								<Tabs value={tab} onValueChange={(value) => setTab(TOOL_TABS.find((t) => t === value) ?? 'all')}>
-									<TabsList>
-										{TOOL_TABS.map((t) => (
-											<TabsTrigger key={t} value={t} className="px-3">
-												{t === 'all' ? 'All' : t}
-											</TabsTrigger>
-										))}
-									</TabsList>
-								</Tabs>
+								<BouquetTabs value={tab} onChange={setTab} />
 								{uncalled.length > 0 && (
 									<DropdownMenu>
 										<DropdownMenuTrigger asChild>
