@@ -845,13 +845,29 @@ async function jobUpdate(input: z.output<typeof updateInput>, ctx: PtcContext): 
 		);
 	}
 	let triggered: JobRecord | undefined;
-	if (input.action) {
-		const action = input.action === 'run_now' ? 'run' : input.action;
+	if (input.action === 'run_now') {
 		const { data } = await hubFetch(
-			{ path: jobsPath('scheduled', namespace, id, action), method: 'POST', subject: 'scheduled job' },
+			{ path: jobsPath('scheduled', namespace, id, 'run'), method: 'POST', as: 'text', subject: 'scheduled job' },
 			ctx
 		);
-		if (input.action === 'run_now' && isJob(data)) triggered = jobRecord(data, namespace, [ctx.hfToken]);
+		if (typeof data === 'string' && data.trim()) {
+			try {
+				const parsed: unknown = JSON.parse(data);
+				if (isJob(parsed)) triggered = jobRecord(parsed, namespace, [ctx.hfToken]);
+			} catch {
+				// Hub may return plain text (e.g. "OK"); treat as triggered without job details.
+			}
+		}
+	} else if (input.action) {
+		await hubFetch(
+			{
+				path: jobsPath('scheduled', namespace, id, input.action),
+				method: 'POST',
+				as: 'none',
+				subject: 'scheduled job',
+			},
+			ctx
+		);
 	}
 	return {
 		...(await readBack(() => readOne(kind, namespace, id, ctx))),

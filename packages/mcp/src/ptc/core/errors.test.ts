@@ -71,4 +71,34 @@ describe('toPtcError', () => {
 		expect(unsupported.code).toBe('UNSUPPORTED');
 		expect(unsupported.retryable).toBe(false);
 	});
+
+	it('maps 402 to non-retryable FORBIDDEN and 429 to retryable UPSTREAM_HTTP', () => {
+		const payment = map({ statusCode: 402 });
+		expect(payment.code).toBe('FORBIDDEN');
+		expect(payment.retryable).toBe(false);
+		expect(payment.message).toBe('subject: billing, payment method, or PRO subscription required (HTTP 402).');
+
+		const rateLimited = map({ statusCode: 429 });
+		expect(rateLimited.code).toBe('UPSTREAM_HTTP');
+		expect(rateLimited.retryable).toBe(true);
+		expect(rateLimited.message).toBe('subject: rate limited by upstream (HTTP 429); retry after a short delay.');
+	});
+
+	it('marks unexpected non-network errors as unclassified, but not fetch/network failures', () => {
+		const bug = map(new TypeError('cannot read properties of undefined'));
+		expect(bug.code).toBe('UPSTREAM_UNAVAILABLE');
+		expect(bug.unclassified).toBe(true);
+
+		const fetchFailed = map(new TypeError('fetch failed'));
+		expect(fetchFailed.code).toBe('UPSTREAM_UNAVAILABLE');
+		expect(fetchFailed.unclassified).toBeUndefined();
+
+		const connReset = map(Object.assign(new Error('socket hang up'), { code: 'ECONNRESET' }));
+		expect(connReset.code).toBe('UPSTREAM_UNAVAILABLE');
+		expect(connReset.unclassified).toBeUndefined();
+
+		const undiciErr = map(new Error('request failed', { cause: { code: 'UND_ERR_CONNECT_TIMEOUT' } }));
+		expect(undiciErr.code).toBe('UPSTREAM_UNAVAILABLE');
+		expect(undiciErr.unclassified).toBeUndefined();
+	});
 });

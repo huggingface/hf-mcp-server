@@ -159,6 +159,63 @@ describe('HF Jobs structured output', () => {
 		expect(JSON.stringify(output)).not.toContain('real-secret');
 	});
 
+	it('hardens nullable and non-conforming fields in toHfJobOutput and toHfScheduledJobOutput', () => {
+		const jobOutput = toHfJobOutput({
+			...job,
+			timeout: null as unknown as number,
+			command: ['python', null, 42, 'plain-value'] as unknown as string[],
+			arguments: null as unknown as string[],
+			tags: ['ok', null] as unknown as string[],
+			labels: { keep: 'plain-value', drop: null, num: 123 } as unknown as Record<string, string>,
+			status: { stage: 'RUNNING', message: 123 as unknown as string },
+		});
+		expect(jobOutput.timeout_seconds).toBeUndefined();
+		expect(jobOutput.command).toEqual(['python', '<redacted>']);
+		expect(jobOutput.arguments).toBeUndefined();
+		expect(jobOutput.tags).toEqual(['ok']);
+		expect(jobOutput.labels).toEqual({ keep: '<redacted>' });
+		expect(jobOutput.status).toEqual({ stage: 'RUNNING' });
+		expect(() => HF_JOB_OUTPUT_SCHEMA.parse(jobOutput)).not.toThrow();
+
+		const jobNullMessage = toHfJobOutput({
+			...job,
+			status: { stage: 'COMPLETED', message: null },
+		});
+		expect(jobNullMessage.status.message).toBeNull();
+
+		const jobStringMessage = toHfJobOutput({
+			...job,
+			status: { stage: 'ERROR', message: 'failed with plain-value' },
+		});
+		expect(jobStringMessage.status.message).toBe('failed with <redacted>');
+
+		const scheduledOutput = toHfScheduledJobOutput({
+			...scheduledJob,
+			suspend: null as unknown as boolean,
+			jobSpec: {
+				...scheduledJob.jobSpec,
+				command: null as unknown as string[],
+				arguments: ['--flag', null] as unknown as string[],
+				labels: { keep: 'plain-value', drop: null } as unknown as Record<string, string>,
+				volumes: [
+					{
+						type: 'dataset',
+						source: 'org/data',
+						mountPath: '/data',
+						readOnly: null as unknown as boolean,
+					},
+				],
+				expose: { ports: null as unknown as number[] },
+			},
+		});
+		expect(scheduledOutput.suspended).toBe(false);
+		expect(scheduledOutput.job_spec.command).toBeUndefined();
+		expect(scheduledOutput.job_spec.arguments).toEqual(['--flag']);
+		expect(scheduledOutput.job_spec.labels).toEqual({ keep: '<redacted>' });
+		expect(scheduledOutput.job_spec.volumes).toEqual([{ type: 'dataset', source: 'org/data', mount_path: '/data' }]);
+		expect(scheduledOutput.job_spec.exposed_ports).toBeUndefined();
+	});
+
 	it('tolerates owner objects with extra profile fields (e.g. avatarUrl) from the Jobs API', () => {
 		const output = toHfJobOutput({
 			...job,

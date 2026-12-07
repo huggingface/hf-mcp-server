@@ -505,6 +505,20 @@ describe('hf_repo_create', () => {
 		).rejects.toMatchObject({ code: 'INVALID_ARGUMENT' });
 		expect(createMock).not.toHaveBeenCalled();
 	});
+
+	it('adds flavor guidance when Space creation returns HTTP 402 with flavor set', async () => {
+		createMock.mockRejectedValue(Object.assign(new Error('Payment Required'), { status: 402 }));
+		const error = await callPtcTool(
+			tool('hf_repo_create'),
+			{ repo: 'hf://spaces/alice/app', flavor: 'zero-a10g' },
+			{ hfToken: TOKEN }
+		).catch((e: unknown) => e);
+		expect(error).toMatchObject({ code: 'FORBIDDEN', retryable: false });
+		expect(String((error as Error).message)).toContain('HTTP 402');
+		expect(String((error as Error).message)).toContain(
+			'Omit flavor to create a free cpu-basic Space, or add a payment method / PRO subscription.'
+		);
+	});
 });
 
 describe('hf_repo_write_files', () => {
@@ -735,7 +749,7 @@ describe('hf_repo_write_files', () => {
 		expect(hub.commit).not.toHaveBeenCalled();
 	});
 
-	it('maps Hub errors to sanitized codes', async () => {
+	it('maps Hub errors to sanitized codes and suggests createPr on 403 without createPr', async () => {
 		hub.commit.mockRejectedValue(Object.assign(new Error('Forbidden: token hf_secretvalue'), { statusCode: 403 }));
 		const error = await callPtcTool(
 			tool('hf_repo_write_files'),
@@ -744,6 +758,18 @@ describe('hf_repo_write_files', () => {
 		).catch((e: unknown) => e);
 		expect(error).toMatchObject({ code: 'FORBIDDEN' });
 		expect(String((error as Error).message)).not.toContain(TOKEN);
+		expect(String((error as Error).message)).toContain('createPr: true');
+	});
+
+	it('does not suggest createPr on 403 when createPr is already true', async () => {
+		hub.commit.mockRejectedValue(Object.assign(new Error('Forbidden'), { statusCode: 403 }));
+		const error = await callPtcTool(
+			tool('hf_repo_write_files'),
+			{ repo: 'alice/m', message: 'm', createPr: true, changes: [{ op: 'delete', path: 'x' }] },
+			{ hfToken: TOKEN }
+		).catch((e: unknown) => e);
+		expect(error).toMatchObject({ code: 'FORBIDDEN' });
+		expect(String((error as Error).message)).not.toContain('createPr: true');
 	});
 
 	it('declares capability-scoped access and destructive annotations', () => {

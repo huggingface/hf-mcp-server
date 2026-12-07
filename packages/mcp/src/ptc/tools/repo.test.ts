@@ -695,6 +695,167 @@ describe('hf_repo_list_files', () => {
 			code: 'NOT_FOUND',
 		});
 	});
+
+	it('auto-detects a bare owner/name dataset when model tree returns 404', async () => {
+		const seen: string[] = [];
+		const fetch = mockFetch((url) => {
+			seen.push(url.pathname);
+			if (url.pathname === '/api/datasets/o/d/tree/main') {
+				return Response.json([{ type: 'file', path: 'train.parquet', size: 42, oid: 'p1' }]);
+			}
+			return undefined;
+		});
+		const r = await call('hf_repo_list_files', { repo: 'o/d' }, { fetch });
+		expect(seen).toEqual(['/api/models/o/d/tree/main', '/api/datasets/o/d/tree/main']);
+		expect(r.structured.repo).toEqual({
+			kind: 'dataset',
+			id: 'o/d',
+			uri: 'hf://datasets/o/d',
+			url: 'https://huggingface.co/datasets/o/d',
+		});
+		expect(r.structured.items).toEqual([
+			{
+				kind: 'file',
+				id: 'train.parquet',
+				uri: 'hf://datasets/o/d/train.parquet',
+				url: 'https://huggingface.co/datasets/o/d/blob/main/train.parquet',
+				path: 'train.parquet',
+				size: 42,
+				lfs: false,
+				oid: 'p1',
+			},
+		]);
+	});
+
+	it('auto-detects a bare owner/name Space on model+dataset 404 and continues pagination without re-probing', async () => {
+		const seen: string[] = [];
+		const fetch = mockFetch((url) => {
+			seen.push(url.pathname);
+			if (url.pathname !== '/api/spaces/o/s/tree/main') return undefined;
+			if (!url.searchParams.get('cursor')) {
+				return Response.json([{ type: 'file', path: 'app.py', size: 10, oid: 's1' }], {
+					headers: {
+						link: '<https://huggingface.co/api/spaces/o/s/tree/main?recursive=false&expand=false&limit=1&cursor=p2>; rel="next"',
+					},
+				});
+			}
+			return Response.json([{ type: 'file', path: 'requirements.txt', size: 20, oid: 's2' }]);
+		});
+		const p1 = await call('hf_repo_list_files', { repo: 'o/s', limit: 1 }, { fetch });
+		expect(seen).toEqual(['/api/models/o/s/tree/main', '/api/datasets/o/s/tree/main', '/api/spaces/o/s/tree/main']);
+		expect(p1.structured.repo).toMatchObject({ kind: 'space', id: 'o/s', uri: 'hf://spaces/o/s' });
+		expect((p1.structured.items as { uri: string }[]).map((i) => i.uri)).toEqual(['hf://spaces/o/s/app.py']);
+		expect(p1.structured.nextCursor).toEqual(expect.any(String));
+
+		seen.length = 0;
+		const p2 = await call('hf_repo_list_files', { repo: 'o/s', limit: 1, cursor: p1.structured.nextCursor }, { fetch });
+		expect(seen).toEqual(['/api/spaces/o/s/tree/main']);
+		expect(p2.structured.repo).toMatchObject({ kind: 'space', id: 'o/s', uri: 'hf://spaces/o/s' });
+		expect((p2.structured.items as { uri: string }[]).map((i) => i.uri)).toEqual(['hf://spaces/o/s/requirements.txt']);
+		expect(p2.structured.nextCursor).toBeNull();
+	});
+
+	it('reports a clear NOT_FOUND error when a bare owner/name is missing across model, dataset and Space', async () => {
+		const seen: string[] = [];
+		const fetch = mockFetch((url) => {
+			seen.push(url.pathname);
+			return undefined;
+		});
+		await expect(call('hf_repo_list_files', { repo: 'o/ghost' }, { fetch })).rejects.toMatchObject({
+			code: 'NOT_FOUND',
+			message:
+				'o/ghost not found as a model, dataset or Space (or not visible to this token). For buckets pass hf://buckets/o/ghost.',
+		});
+		expect(seen).toEqual([
+			'/api/models/o/ghost/tree/main',
+			'/api/datasets/o/ghost/tree/main',
+			'/api/spaces/o/ghost/tree/main',
+		]);
+	});
+
+	it('does not probe datasets or Spaces when an explicit hf://models/ ref returns 404', async () => {
+		const seen: string[] = [];
+		const fetch = mockFetch((url) => {
+			seen.push(url.pathname);
+			if (url.pathname === '/api/datasets/o/d/tree/main') {
+				return Response.json([{ type: 'file', path: 'train.parquet', size: 42, oid: 'p1' }]);
+			}
+			return undefined;
+		});
+		await expect(call('hf_repo_list_files', { repo: 'hf://models/o/d' }, { fetch })).rejects.toMatchObject({
+			code: 'NOT_FOUND',
+		});
+		expect(seen).toEqual(['/api/models/o/d/tree/main']);
+	});
+
+	it('auto-detects a public dataset when an anonymous missing-model tree returns 401', async () => {
+		const seen: string[] = [];
+		const fetch = mockFetch((url) => {
+			seen.push(url.pathname);
+			if (url.pathname === '/api/models/o/d/tree/main') {
+				return new Response('Unauthorized', { status: 401 });
+			}
+			if (url.pathname === '/api/datasets/o/d/tree/main') {
+				return Response.json([{ type: 'file', path: 'train.parquet', size: 42, oid: 'p1' }]);
+			}
+			return undefined;
+		});
+		const r = await call('hf_repo_list_files', { repo: 'o/d' }, { fetch });
+		expect(seen).toEqual(['/api/models/o/d/tree/main', '/api/datasets/o/d/tree/main']);
+		expect(r.structured.repo).toMatchObject({ kind: 'dataset', id: 'o/d', uri: 'hf://datasets/o/d' });
+		// Authenticated 401 must not be swallowed.
+		await expect(call('hf_repo_list_files', { repo: 'o/d' }, { fetch, hfToken: 'hf_tok' })).rejects.toMatchObject({
+			code: 'AUTH_REQUIRED',
+		});
+	});
+
+	it('does not fall back to a namesake dataset when a bare model exists but the requested path or revision is missing', async () => {
+		const seen: string[] = [];
+		const fetch = mockFetch((url) => {
+			seen.push(url.pathname);
+			if (url.pathname === '/api/models/o/same') {
+				return Response.json({ id: 'o/same' });
+			}
+			if (url.pathname.startsWith('/api/datasets/o/same/tree/')) {
+				return Response.json([{ type: 'file', path: 'data.csv', size: 10, oid: 'd1' }]);
+			}
+			return undefined;
+		});
+		await expect(call('hf_repo_list_files', { repo: 'o/same', path: 'missing-dir' }, { fetch })).rejects.toMatchObject({
+			code: 'NOT_FOUND',
+		});
+		expect(seen).toEqual(['/api/models/o/same/tree/main/missing-dir', '/api/models/o/same']);
+
+		seen.length = 0;
+		await expect(
+			call('hf_repo_list_files', { repo: 'o/same', revision: 'nonexistent-branch' }, { fetch })
+		).rejects.toMatchObject({
+			code: 'NOT_FOUND',
+		});
+		expect(seen).toEqual(['/api/models/o/same/tree/nonexistent-branch', '/api/models/o/same']);
+	});
+
+	it('does not re-probe other kinds when a later page of a filtered bare scan returns 404', async () => {
+		const seen: string[] = [];
+		const fetch = mockFetch((url) => {
+			seen.push(url.pathname + (url.searchParams.get('cursor') ? '?cursor' : ''));
+			if (url.pathname === '/api/models/o/m/tree/main' && !url.searchParams.get('cursor')) {
+				return Response.json([{ type: 'file', path: 'README.md', size: 10, oid: 'm1' }], {
+					headers: {
+						link: '<https://huggingface.co/api/models/o/m/tree/main?recursive=true&expand=false&limit=1000&cursor=p2>; rel="next"',
+					},
+				});
+			}
+			if (url.pathname === '/api/datasets/o/m/tree/main') {
+				return Response.json([{ type: 'file', path: 'weights.gguf', size: 99, oid: 'd1' }]);
+			}
+			return undefined;
+		});
+		await expect(call('hf_repo_list_files', { repo: 'o/m', glob: '*.gguf' }, { fetch })).rejects.toMatchObject({
+			code: 'NOT_FOUND',
+		});
+		expect(seen).toEqual(['/api/models/o/m/tree/main', '/api/models/o/m/tree/main?cursor']);
+	});
 });
 
 describe('hf_repo_paths_info', () => {

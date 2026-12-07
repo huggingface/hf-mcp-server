@@ -128,10 +128,11 @@ function handler(tool: PtcTool, options: RegisterPtcToolsOptions) {
 			result = await callPtcTool(tool, params, ptcCtx);
 		} catch (error) {
 			const safe = toPtcError(error, tool.name);
+			const metricCode = safe.unclassified ? 'INTERNAL' : safe.code;
 			const durationMs = Math.round(performance.now() - start);
-			observe(() => recordPtcToolCall(options.clientInfo ?? {}, tool.name, durationMs, safe.code, bouquet));
+			observe(() => recordPtcToolCall(options.clientInfo ?? {}, tool.name, durationMs, metricCode, bouquet));
 			observe(() =>
-				logToolQuery(logName, query, logData, { ...options.logOptions, durationMs, success: false, error: safe.code })
+				logToolQuery(logName, query, logData, { ...options.logOptions, durationMs, success: false, error: metricCode })
 			);
 			return {
 				isError: true,

@@ -118,6 +118,8 @@ describe.each(ERAS)('PTC HTTP execution boundary (%s)', (version) => {
 		'bouquet=search&mix=ptc',
 		'mix=codemode',
 		'mix=openaiptc',
+		'mix=bench',
+		'bouquet=bench&mix=search',
 		'bouquet=ptc&mix=search&mix=proxy',
 		'bouquet=search&mix=proxy&mix=codemode',
 	])('rejects mixing with HTTP 400 before creating a server: %s', async (query) => {
@@ -181,6 +183,8 @@ describe.each(ERAS)('PTC HTTP execution boundary (%s)', (version) => {
 		['codemode', true],
 		['openaiptc', false],
 		['openaiptc', true],
+		['bench', false],
+		['bench', true],
 	] as const)(
 		'lists only PTC tools and keeps direct/tagged calls isolated: %s auth=%s',
 		async (bouquet, authenticated) => {

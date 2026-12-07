@@ -112,31 +112,36 @@ async function withProfile(
 }
 
 describe('PTC bouquet registration', () => {
-	it.each(['ptc', 'codemode', 'openaiptc'])('bypasses fetched and supplied user settings (%s)', async (bouquet) => {
-		const api = new McpApiClient({ type: 'external', externalUrl: 'https://settings.example/private' });
-		const getSettings = vi.spyOn(api, 'getSettings').mockRejectedValue(new Error('Must not fetch'));
-		const strategy = new ToolSelectionStrategy(api);
-		for (const userSettings of [undefined, { builtInTools: ['hub_repo_search'], spaceTools: [] }]) {
-			const result = await strategy.selectTools({
-				headers: { 'x-mcp-bouquet': bouquet, 'x-mcp-mix': ' , ' },
-				hfToken: 'hf_request_token',
-				userSettings,
-			});
-			expect(result.enabledToolIds).toEqual(PTC_TOOL_NAMES);
+	it.each(['ptc', 'codemode', 'openaiptc', 'bench'])(
+		'bypasses fetched and supplied user settings (%s)',
+		async (bouquet) => {
+			const api = new McpApiClient({ type: 'external', externalUrl: 'https://settings.example/private' });
+			const getSettings = vi.spyOn(api, 'getSettings').mockRejectedValue(new Error('Must not fetch'));
+			const strategy = new ToolSelectionStrategy(api);
+			for (const userSettings of [undefined, { builtInTools: ['hub_repo_search'], spaceTools: [] }]) {
+				const result = await strategy.selectTools({
+					headers: { 'x-mcp-bouquet': bouquet, 'x-mcp-mix': ' , ' },
+					hfToken: 'hf_request_token',
+					userSettings,
+				});
+				expect(result.enabledToolIds).toEqual(PTC_TOOL_NAMES);
+			}
+			expect(getSettings).not.toHaveBeenCalled();
 		}
-		expect(getSettings).not.toHaveBeenCalled();
-	});
+	);
 
 	it.each([
 		['ptc', 'search'],
 		['codemode', 'all,proxy,research'],
 		['openaiptc', 'search'],
+		['bench', 'search'],
 		['ptc', 'ptc'],
 		['search', 'ptc'],
 		['search', 'openaiptc'],
 		['all', 'proxy, codemode'],
 		[undefined, 'codemode'],
 		[undefined, 'openaiptc'],
+		[undefined, 'bench'],
 	])('rejects mixing before settings or proxy resolution (%s + %s)', async (bouquet, mix) => {
 		const api = new McpApiClient({ type: 'external', externalUrl: 'https://settings.example/private' });
 		const getSettings = vi.spyOn(api, 'getSettings');
@@ -173,7 +178,7 @@ describe('PTC bouquet registration', () => {
 		).toBe('write');
 	});
 
-	it.each(['ptc', 'codemode', 'openaiptc'])(
+	it.each(['ptc', 'codemode', 'openaiptc', 'bench'])(
 		'lists every tool the token can use, never legacy/proxy/Gradio tools (%s)',
 		async (bouquet) => {
 			const getProxy = vi.spyOn(proxyConfig, 'getProxyToolsConfig').mockReturnValue([
@@ -391,7 +396,7 @@ describe('PTC bouquet registration', () => {
 			expect(result.content).toEqual([{ type: 'text', text: 'cursor does not match this query.' }]);
 			expect(result._meta?.['huggingface.co/ptc-error']).toEqual({ code: 'INVALID_CURSOR', retryable: false });
 		});
-		expect(getPtcMetrics().errorCodes).toMatchObject({ INVALID_CURSOR: 1, UPSTREAM_UNAVAILABLE: 1 });
+		expect(getPtcMetrics().errorCodes).toMatchObject({ INVALID_CURSOR: 1, INTERNAL: 1 });
 	});
 
 	it('marks remote tool failures (e.g. a Space error) as MCP isError and counts them', async () => {
@@ -486,7 +491,7 @@ describe('PTC bouquet registration', () => {
 		expect(key).not.toEqual(definitionTagsMemoKey({ headers: { ...headers, 'x-mcp-bouquet': 'openaiptc' }, salt: '' }));
 	});
 
-	it.each(['legacy', 'ptc', 'openaiptc', 'codemode'] as const)(
+	it.each(['legacy', 'ptc', 'openaiptc', 'codemode', 'bench'] as const)(
 		'registers and serves SEP-3415 job events over modern HTTP for %s profile when authenticated',
 		async (profile) => {
 			vi.stubEnv('MCP_EVENTS_ENABLED', 'true');

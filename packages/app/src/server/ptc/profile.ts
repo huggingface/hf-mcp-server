@@ -1,7 +1,7 @@
 import { PTC_BOUQUETS, type PtcBouquet } from '../../shared/ptc-metrics.js';
 
 /**
- * The PTC bouquet (`?bouquet=ptc`, aliases `codemode` and `openaiptc`) is an isolated
+ * The PTC bouquet (`?bouquet=ptc`, aliases `codemode`, `openaiptc`, and `bench`) is an isolated
  * profile served by the same MCP server: its own toolset (packages/mcp/src/ptc),
  * instructions and metrics. It is not one of BOUQUETS, rejects mix, ignores gradio,
  * and never adds legacy tools.
@@ -28,7 +28,7 @@ export function validatePtcMix(headers?: Record<string, string> | null): void {
 		mixes.some((mix) => (PTC_BOUQUETS as readonly string[]).includes(mix))
 	) {
 		throw new Error(
-			'PTC bouquets (ptc/codemode/openaiptc) cannot be mixed. Use bouquet=ptc, bouquet=codemode, or bouquet=openaiptc without mix.'
+			'PTC bouquets (ptc/codemode/openaiptc/bench) cannot be mixed. Use bouquet=ptc, bouquet=codemode, bouquet=openaiptc, or bouquet=bench without mix.'
 		);
 	}
 }

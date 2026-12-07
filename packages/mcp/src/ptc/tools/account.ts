@@ -180,7 +180,14 @@ async function repoCreate(input: z.output<typeof createInput>, ctx: PtcContext):
 		if (error instanceof Error && /does not match the source Space sdk/.test(error.message)) {
 			throw new PtcError('INVALID_ARGUMENT', 'sdk does not match the source Space SDK; omit sdk when duplicating.');
 		}
-		throw mapError(error, 'repository create');
+		const mapped = mapError(error, 'repository create');
+		if (mapped.code === 'FORBIDDEN' && mapped.message.includes('HTTP 402') && input.flavor) {
+			throw new PtcError(
+				'FORBIDDEN',
+				`${mapped.message} Omit flavor to create a free cpu-basic Space, or add a payment method / PRO subscription.`
+			);
+		}
+		throw mapped;
 	}
 	const copyStatus = source ? await readCopyStatus(target.kind, target.id, ctx) : undefined;
 	return {
@@ -429,7 +436,16 @@ async function writeFiles(input: z.output<typeof writeInput>, ctx: PtcContext): 
 			// Repository commits are atomic: a move's add and delete land together or not at all.
 			output = await commit({ ...commitParams, operations });
 		} catch (error) {
-			throw mapError(error, 'commit');
+			const mapped = mapError(error, 'commit');
+			if (mapped.code === 'FORBIDDEN' && !input.createPr) {
+				const enriched = new PtcError(
+					'FORBIDDEN',
+					`${mapped.message} If you do not have direct write access to this repository, retry with createPr: true to open a pull request; otherwise verify your token has write permission for this owner/repo.`
+				);
+				if (mapped.denial) enriched.denial = mapped.denial;
+				throw enriched;
+			}
+			throw mapped;
 		}
 	}
 	// Written files live on the PR ref (or the target branch), not main: reference them there so read-after-write works.

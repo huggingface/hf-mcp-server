@@ -4,6 +4,12 @@ import { callPtcTool, FULL_WRITE_CAPABILITIES, PtcError } from '@llmindset/hf-mc
 import { redactLoggedValue, registerPtcTools } from '../../src/server/ptc/register.js';
 import * as queryLogger from '../../src/server/utils/query-logger.js';
 import * as metrics from '../../src/server/ptc/metrics.js';
+import {
+	PTC_SERIES_BUCKETS,
+	PTC_SERIES_BUCKET_MS,
+	bucketCounts,
+	ptcErrorBucket,
+} from '../../src/shared/ptc-metrics.js';
 
 vi.mock('@llmindset/hf-mcp', async (importOriginal) => ({
 	...(await importOriginal<typeof import('@llmindset/hf-mcp')>()),
@@ -135,6 +141,157 @@ describe('PTC handler observability', () => {
 		expect(logged).not.toContain('pa55');
 		expect(logged).not.toContain('hf_abcdefghijklmnop');
 		expect(logged).toContain('revision=main');
+	});
+
+	it('records INTERNAL in metrics for unexpected TypeError while returning sanitized UPSTREAM_UNAVAILABLE', async () => {
+		const logSpy = vi.spyOn(queryLogger, 'logToolQuery').mockImplementation(() => {});
+		const metricsSpy = vi.spyOn(metrics, 'recordPtcToolCall').mockImplementation(() => {});
+		vi.mocked(callPtcTool).mockRejectedValue(new TypeError('cannot read properties of undefined'));
+		const result = await register().get('hf_models_search')?.handler({ query: 'llama' }, CTX);
+		expect(result).toMatchObject({
+			isError: true,
+			_meta: { 'huggingface.co/ptc-error': { code: 'UPSTREAM_UNAVAILABLE', retryable: true } },
+		});
+		expect(metricsSpy).toHaveBeenCalledWith(
+			expect.anything(),
+			'hf_models_search',
+			expect.any(Number),
+			'INTERNAL',
+			'ptc'
+		);
+		expect(logSpy).toHaveBeenCalledWith(
+			'ptc:hf_models_search',
+			'llama',
+			{},
+			expect.objectContaining({ success: false, error: 'INTERNAL' })
+		);
+	});
+});
+
+describe('PTC metrics aggregation & error taxonomy', () => {
+	afterEach(() => {
+		metrics.resetPtcMetricsForTests();
+	});
+
+	it('aggregates per-tool, per-bouquet, per-client errorCodes, byBouquet, and maxDurationMs', () => {
+		metrics.resetPtcMetricsForTests();
+		const clientA = { name: 'client-a', version: '1.0' };
+		const clientB = { name: 'client-b', version: '2.0' };
+
+		metrics.recordPtcToolCall(clientA, 'hf_models_search', 120, undefined, 'ptc');
+		metrics.recordPtcToolCall(clientA, 'hf_models_search', 450, 'INVALID_ARGUMENT', 'ptc');
+		metrics.recordPtcToolCall(clientB, 'hf_models_search', 200, 'UPSTREAM_HTTP', 'codemode');
+		metrics.recordPtcToolCall(clientB, 'hf_models_search', 80, 'UPSTREAM_HTTP', 'codemode');
+
+		const snap = metrics.getPtcMetrics();
+		const search = snap.tools.find((t) => t.name === 'hf_models_search');
+		const uncalled = snap.tools.find((t) => t.name === 'hf_repo_info');
+
+		expect(search).toMatchObject({
+			calls: 4,
+			errors: 3,
+			errorCodes: { INVALID_ARGUMENT: 1, UPSTREAM_HTTP: 2 },
+			maxDurationMs: 450,
+			byBouquet: {
+				ptc: { calls: 2, errors: 1, errorCodes: { INVALID_ARGUMENT: 1 } },
+				codemode: { calls: 2, errors: 2, errorCodes: { UPSTREAM_HTTP: 2 } },
+			},
+		});
+		expect(uncalled).toMatchObject({
+			calls: 0,
+			errors: 0,
+			errorCodes: {},
+			maxDurationMs: 0,
+			byBouquet: {},
+		});
+		expect(snap.bouquets.ptc.errorCodes).toEqual({ INVALID_ARGUMENT: 1 });
+		expect(snap.bouquets.codemode.errorCodes).toEqual({ UPSTREAM_HTTP: 2 });
+		expect(snap.bouquets.openaiptc.errorCodes).toEqual({});
+
+		const cA = snap.clients.find((c) => c.name === 'client-a');
+		const cB = snap.clients.find((c) => c.name === 'client-b');
+		expect(cA?.errorCodes).toEqual({ INVALID_ARGUMENT: 1 });
+		expect(cB?.errorCodes).toEqual({ UPSTREAM_HTTP: 2 });
+	});
+
+	it('classifies error codes into buckets with ptcErrorBucket and bucketCounts', () => {
+		expect(ptcErrorBucket('TOOL_ERROR')).toBe('tool');
+		for (const code of [
+			'INVALID_ARGUMENT',
+			'INVALID_CURSOR',
+			'NOT_FOUND',
+			'AUTH_REQUIRED',
+			'FORBIDDEN',
+			'CONFLICT',
+			'UNSUPPORTED',
+			'CANCELLED',
+		]) {
+			expect(ptcErrorBucket(code)).toBe('caller');
+		}
+		for (const code of ['UPSTREAM_HTTP', 'UPSTREAM_RESPONSE', 'UPSTREAM_UNAVAILABLE', 'INTERNAL', 'SOMETHING_NEW']) {
+			expect(ptcErrorBucket(code)).toBe('server');
+		}
+		expect(
+			bucketCounts({
+				INVALID_ARGUMENT: 3,
+				NOT_FOUND: 2,
+				TOOL_ERROR: 4,
+				UPSTREAM_HTTP: 1,
+				INTERNAL: 2,
+				UNKNOWN_FUTURE_CODE: 5,
+			})
+		).toEqual({ server: 8, caller: 5, tool: 4 });
+	});
+
+	it('tracks a 24h 5-minute rolling time series with bouquet breakdown and rollover', () => {
+		vi.useFakeTimers();
+		try {
+			const base = Date.UTC(2026, 11, 7, 10, 0, 0);
+			vi.setSystemTime(base);
+			metrics.resetPtcMetricsForTests();
+
+			metrics.recordPtcToolCall({ name: 'a' }, 'hf_models_search', 10, undefined, 'ptc');
+			metrics.recordPtcToolCall({ name: 'a' }, 'hf_models_search', 20, 'INVALID_ARGUMENT', 'ptc');
+			metrics.recordPtcToolCall({ name: 'b' }, 'hf_models_search', 30, 'INTERNAL', 'bench');
+
+			vi.setSystemTime(base + PTC_SERIES_BUCKET_MS);
+			metrics.recordPtcToolCall({ name: 'c' }, 'hf_models_search', 15, 'TOOL_ERROR', 'codemode');
+
+			const snap = metrics.getPtcMetrics();
+			expect(snap.series).toHaveLength(PTC_SERIES_BUCKETS);
+			const prev = snap.series[PTC_SERIES_BUCKETS - 2];
+			const curr = snap.series[PTC_SERIES_BUCKETS - 1];
+			expect(prev).toEqual({
+				startMs: base,
+				calls: 3,
+				server: 1,
+				caller: 1,
+				tool: 0,
+				byBouquet: {
+					ptc: { calls: 2, server: 0, caller: 1, tool: 0 },
+					bench: { calls: 1, server: 1, caller: 0, tool: 0 },
+				},
+			});
+			expect(curr).toEqual({
+				startMs: base + PTC_SERIES_BUCKET_MS,
+				calls: 1,
+				server: 0,
+				caller: 0,
+				tool: 1,
+				byBouquet: {
+					codemode: { calls: 1, server: 0, caller: 0, tool: 1 },
+				},
+			});
+
+			// Advance past 24h: old buckets roll off cleanly.
+			vi.setSystemTime(base + PTC_SERIES_BUCKETS * PTC_SERIES_BUCKET_MS);
+			const rolled = metrics.getPtcMetrics();
+			expect(rolled.series[0]?.startMs).toBe(base + PTC_SERIES_BUCKET_MS);
+			expect(rolled.series[0]?.calls).toBe(1);
+			expect(rolled.series[PTC_SERIES_BUCKETS - 1]?.calls).toBe(0);
+		} finally {
+			vi.useRealTimers();
+		}
 	});
 });
 
