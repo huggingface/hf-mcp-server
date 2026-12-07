@@ -21,6 +21,8 @@ export class PtcError extends Error {
 	 * fixed enum value is kept: the upstream text itself never leaves core.
 	 */
 	denial?: HubDenialReason;
+	/** Internal flag for unexpected non-network exceptions that fell through to UPSTREAM_UNAVAILABLE. */
+	unclassified?: boolean;
 
 	constructor(
 		public readonly code: PtcErrorCode,
@@ -181,9 +183,22 @@ export function toPtcError(error: unknown, subject = 'request'): PtcError {
 	}
 	const messageStatus = statusInMessage(message);
 	if (messageStatus !== undefined) return ptcHttpError(messageStatus, subject);
-	return new PtcError(
+	const fallback = new PtcError(
 		'UPSTREAM_UNAVAILABLE',
 		`${subject}: upstream request failed. Check the arguments or retry later.`,
 		true
 	);
+	if (!isNetworkError(error)) fallback.unclassified = true;
+	return fallback;
+}
+
+const NETWORK_ERROR_CODE = /^(ECONNRESET|ECONNREFUSED|ENOTFOUND|ETIMEDOUT|EAI_AGAIN|EPIPE|UND_ERR_)/;
+
+function isNetworkError(error: unknown): boolean {
+	if (error instanceof TypeError && error.message === 'fetch failed') return true;
+	if (error == null || typeof error !== 'object') return false;
+	const e = error as { code?: unknown; cause?: { code?: unknown } };
+	if (typeof e.code === 'string' && NETWORK_ERROR_CODE.test(e.code)) return true;
+	if (typeof e.cause?.code === 'string' && NETWORK_ERROR_CODE.test(e.cause.code)) return true;
+	return false;
 }

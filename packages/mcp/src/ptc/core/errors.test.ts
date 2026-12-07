@@ -83,4 +83,22 @@ describe('toPtcError', () => {
 		expect(rateLimited.retryable).toBe(true);
 		expect(rateLimited.message).toBe('subject: rate limited by upstream (HTTP 429); retry after a short delay.');
 	});
+
+	it('marks unexpected non-network errors as unclassified, but not fetch/network failures', () => {
+		const bug = map(new TypeError('cannot read properties of undefined'));
+		expect(bug.code).toBe('UPSTREAM_UNAVAILABLE');
+		expect(bug.unclassified).toBe(true);
+
+		const fetchFailed = map(new TypeError('fetch failed'));
+		expect(fetchFailed.code).toBe('UPSTREAM_UNAVAILABLE');
+		expect(fetchFailed.unclassified).toBeUndefined();
+
+		const connReset = map(Object.assign(new Error('socket hang up'), { code: 'ECONNRESET' }));
+		expect(connReset.code).toBe('UPSTREAM_UNAVAILABLE');
+		expect(connReset.unclassified).toBeUndefined();
+
+		const undiciErr = map(new Error('request failed', { cause: { code: 'UND_ERR_CONNECT_TIMEOUT' } }));
+		expect(undiciErr.code).toBe('UPSTREAM_UNAVAILABLE');
+		expect(undiciErr.unclassified).toBeUndefined();
+	});
 });

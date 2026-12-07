@@ -5,6 +5,7 @@ import {
 	type PtcBouquetMetrics,
 	type PtcClientMetrics,
 	type PtcMetricsResponse,
+	type PtcToolBouquetMetrics,
 } from '../../shared/ptc-metrics.js';
 import { forward } from '../cluster/ipc.js';
 
@@ -13,8 +14,11 @@ const MAX_CLIENTS = 500;
 interface ToolCounter {
 	calls: number;
 	errors: number;
+	errorCodes: Record<string, number>;
 	totalDurationMs: number;
+	maxDurationMs: number;
 	lastCalled: string | null;
+	byBouquet: Partial<Record<PtcBouquet, PtcToolBouquetMetrics>>;
 }
 
 interface Client {
@@ -27,6 +31,7 @@ function emptyBouquetMetrics(): PtcBouquetMetrics {
 		requests: 0,
 		toolCalls: 0,
 		toolErrors: 0,
+		errorCodes: {},
 		access: { anonymous: 0, authenticated: 0, write: 0 },
 		lastSeen: null,
 	};
@@ -74,6 +79,7 @@ function clientEntry(client: Client, bouquet: PtcBouquet, now: string): PtcClien
 			requests: 0,
 			toolCalls: 0,
 			toolErrors: 0,
+			errorCodes: {},
 			anonymousRequests: 0,
 			firstSeen: now,
 			lastSeen: now,
@@ -109,18 +115,34 @@ export const recordPtcToolCall = forward(
 		const now = new Date().toISOString();
 		const b = normalizeBouquet(bouquet);
 		const bMetrics = state.bouquets[b];
-		const counter = state.tools.get(tool) ?? { calls: 0, errors: 0, totalDurationMs: 0, lastCalled: null };
+		const counter: ToolCounter = state.tools.get(tool) ?? {
+			calls: 0,
+			errors: 0,
+			errorCodes: {},
+			totalDurationMs: 0,
+			maxDurationMs: 0,
+			lastCalled: null,
+			byBouquet: {},
+		};
 		counter.calls += 1;
 		counter.totalDurationMs += durationMs;
+		counter.maxDurationMs = Math.max(counter.maxDurationMs, durationMs);
 		counter.lastCalled = now;
+		const toolBouquet = counter.byBouquet[b] ?? (counter.byBouquet[b] = { calls: 0, errors: 0, errorCodes: {} });
+		toolBouquet.calls += 1;
 		bMetrics.toolCalls += 1;
 		bMetrics.lastSeen = now;
 		const entry = clientEntry(client, b, now);
 		entry.toolCalls += 1;
 		if (errorCode) {
 			counter.errors += 1;
+			counter.errorCodes[errorCode] = (counter.errorCodes[errorCode] ?? 0) + 1;
+			toolBouquet.errors += 1;
+			toolBouquet.errorCodes[errorCode] = (toolBouquet.errorCodes[errorCode] ?? 0) + 1;
 			bMetrics.toolErrors += 1;
+			bMetrics.errorCodes[errorCode] = (bMetrics.errorCodes[errorCode] ?? 0) + 1;
 			entry.toolErrors += 1;
+			entry.errorCodes[errorCode] = (entry.errorCodes[errorCode] ?? 0) + 1;
 			state.errorCodes[errorCode] = (state.errorCodes[errorCode] ?? 0) + 1;
 		}
 		state.tools.set(tool, counter);
@@ -130,13 +152,25 @@ export const recordPtcToolCall = forward(
 export function getPtcMetrics(): PtcMetricsResponse {
 	const tools = PTC_TOOLS.map((tool) => {
 		const counter = state.tools.get(tool.name);
+		const byBouquet: Partial<Record<PtcBouquet, PtcToolBouquetMetrics>> = {};
+		if (counter) {
+			for (const b of PTC_BOUQUETS) {
+				const tb = counter.byBouquet[b];
+				if (tb) {
+					byBouquet[b] = { calls: tb.calls, errors: tb.errors, errorCodes: { ...tb.errorCodes } };
+				}
+			}
+		}
 		return {
 			name: tool.name,
 			family: tool.family,
 			calls: counter?.calls ?? 0,
 			errors: counter?.errors ?? 0,
+			errorCodes: counter ? { ...counter.errorCodes } : {},
 			avgDurationMs: counter?.calls ? Math.round(counter.totalDurationMs / counter.calls) : 0,
+			maxDurationMs: counter?.maxDurationMs ?? 0,
 			lastCalled: counter?.lastCalled ?? null,
+			byBouquet,
 		};
 	});
 	const bouquets = Object.fromEntries(
@@ -145,6 +179,7 @@ export function getPtcMetrics(): PtcMetricsResponse {
 			{
 				...state.bouquets[b],
 				access: { ...state.bouquets[b].access },
+				errorCodes: { ...state.bouquets[b].errorCodes },
 			},
 		])
 	) as Record<PtcBouquet, PtcBouquetMetrics>;
@@ -156,7 +191,9 @@ export function getPtcMetrics(): PtcMetricsResponse {
 		access: { ...state.access },
 		bouquets,
 		tools,
-		clients: [...state.clients.values()].sort((a, b) => b.lastSeen.localeCompare(a.lastSeen)).map((c) => ({ ...c })),
+		clients: [...state.clients.values()]
+			.sort((a, b) => b.lastSeen.localeCompare(a.lastSeen))
+			.map((c) => ({ ...c, errorCodes: { ...c.errorCodes } })),
 		errorCodes: { ...state.errorCodes },
 	};
 }

@@ -391,7 +391,7 @@ describe('PTC bouquet registration', () => {
 			expect(result.content).toEqual([{ type: 'text', text: 'cursor does not match this query.' }]);
 			expect(result._meta?.['huggingface.co/ptc-error']).toEqual({ code: 'INVALID_CURSOR', retryable: false });
 		});
-		expect(getPtcMetrics().errorCodes).toMatchObject({ INVALID_CURSOR: 1, UPSTREAM_UNAVAILABLE: 1 });
+		expect(getPtcMetrics().errorCodes).toMatchObject({ INVALID_CURSOR: 1, INTERNAL: 1 });
 	});
 
 	it('marks remote tool failures (e.g. a Space error) as MCP isError and counts them', async () => {

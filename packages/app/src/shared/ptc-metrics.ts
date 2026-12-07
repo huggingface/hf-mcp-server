@@ -2,20 +2,57 @@
 export const PTC_BOUQUETS = ['ptc', 'codemode', 'openaiptc'] as const;
 export type PtcBouquet = (typeof PTC_BOUQUETS)[number];
 
+export type PtcErrorBucket = 'server' | 'caller' | 'tool';
+
+const CALLER_ERROR_CODES = new Set([
+	'INVALID_ARGUMENT',
+	'INVALID_CURSOR',
+	'NOT_FOUND',
+	'AUTH_REQUIRED',
+	'FORBIDDEN',
+	'CONFLICT',
+	'UNSUPPORTED',
+	'CANCELLED',
+]);
+
+export function ptcErrorBucket(code: string): PtcErrorBucket {
+	if (code === 'TOOL_ERROR') return 'tool';
+	if (CALLER_ERROR_CODES.has(code)) return 'caller';
+	return 'server';
+}
+
+export function bucketCounts(codes: Record<string, number>): Record<PtcErrorBucket, number> {
+	const counts: Record<PtcErrorBucket, number> = { server: 0, caller: 0, tool: 0 };
+	for (const [code, count] of Object.entries(codes)) {
+		counts[ptcErrorBucket(code)] += count;
+	}
+	return counts;
+}
+
+export interface PtcToolBouquetMetrics {
+	calls: number;
+	errors: number;
+	errorCodes: Record<string, number>;
+}
+
 /** Process-local (or cluster-aggregated) PTC bouquet usage, served at /api/ptc-metrics. */
-interface PtcToolMetrics {
+export interface PtcToolMetrics {
 	name: string;
 	family: string;
 	calls: number;
 	errors: number;
+	errorCodes: Record<string, number>;
 	avgDurationMs: number;
+	maxDurationMs: number;
 	lastCalled: string | null;
+	byBouquet: Partial<Record<PtcBouquet, PtcToolBouquetMetrics>>;
 }
 
 export interface PtcBouquetMetrics {
 	requests: number;
 	toolCalls: number;
 	toolErrors: number;
+	errorCodes: Record<string, number>;
 	access: { anonymous: number; authenticated: number; write: number };
 	lastSeen: string | null;
 }
@@ -28,6 +65,7 @@ export interface PtcClientMetrics {
 	requests: number;
 	toolCalls: number;
 	toolErrors: number;
+	errorCodes: Record<string, number>;
 	anonymousRequests: number;
 	firstSeen: string;
 	lastSeen: string;
