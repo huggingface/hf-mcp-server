@@ -807,15 +807,13 @@ const rowsTool = definePtcTool({
 				.min(1)
 				.max(256)
 				.optional()
-				.describe(
-					'Config from hf_dataset_structure splits[].config, e.g. "default". Auto-resolved only when unambiguous.'
-				),
+				.describe('Config (hf_dataset_structure splits[].config; optional if unique).'),
 			split: z
 				.string()
 				.min(1)
 				.max(256)
 				.optional()
-				.describe('Split from hf_dataset_structure splits[].split, e.g. "train". Auto-resolved only when unambiguous.'),
+				.describe('Split (hf_dataset_structure splits[].split; optional if unique).'),
 			offset: z.number().int().min(0).default(0).describe('First row index.'),
 			limit: z.number().int().min(1).max(100).default(20).describe('Rows to return (max 100).'),
 			where: z
