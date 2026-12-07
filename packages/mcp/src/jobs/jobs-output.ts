@@ -34,6 +34,24 @@ function normalizeOwner(owner: JobOwner): { id: string; name: string; type?: 'us
 	};
 }
 
+function redactStrings(values: unknown, redact: (value: string) => string): string[] | undefined {
+	return Array.isArray(values)
+		? values.filter((value): value is string => typeof value === 'string').map(redact)
+		: undefined;
+}
+
+function redactLabels(
+	labels: Record<string, string> | undefined,
+	redact: (value: string) => string
+): Record<string, string> | undefined {
+	if (!labels || typeof labels !== 'object' || Array.isArray(labels)) return undefined;
+	return Object.fromEntries(
+		Object.entries(labels)
+			.filter((entry): entry is [string, string] => typeof entry[1] === 'string')
+			.map(([key, value]) => [key, redact(value)])
+	);
+}
+
 export function toHfJobOutput(
 	job: JobInfo,
 	fallbackUrl?: string,
@@ -41,6 +59,10 @@ export function toHfJobOutput(
 ): HfJobOutput {
 	const sensitiveValues = collectSensitiveValues(job, additionalSensitiveValues);
 	const redact = (value: string): string => redactSensitiveText(value, sensitiveValues);
+	const command = redactStrings(job.command, redact);
+	const args = redactStrings(job.arguments, redact);
+	const tags = redactStrings(job.tags, redact);
+	const labels = redactLabels(job.labels, redact);
 	return {
 		id: job.id,
 		...(job.url || fallbackUrl ? { url: redact(job.url ?? fallbackUrl ?? '') } : {}),
@@ -49,26 +71,26 @@ export function toHfJobOutput(
 		...(job.finishedAt ? { finished_at: job.finishedAt } : {}),
 		...(job.dockerImage ? { docker_image: redact(job.dockerImage) } : {}),
 		...(job.spaceId ? { space_id: redact(job.spaceId) } : {}),
-		...(job.command ? { command: job.command.map(redact) } : {}),
-		...(job.arguments ? { arguments: job.arguments.map(redact) } : {}),
+		...(command ? { command } : {}),
+		...(args ? { arguments: args } : {}),
 		environment_variable_names: Object.keys(job.environment ?? {}).sort(),
 		secret_names: secretNames(job.secrets),
 		flavor: job.flavor,
 		...(typeof job.arch === 'string' ? { arch: job.arch } : {}),
 		status: {
 			stage: job.status.stage,
-			...(job.status.message !== undefined
-				? { message: job.status.message === null ? null : redact(job.status.message) }
-				: {}),
+			...(typeof job.status.message === 'string'
+				? { message: redact(job.status.message) }
+				: job.status.message === null
+					? { message: null }
+					: {}),
 			...(exposeUrls(job) ? { expose_urls: exposeUrls(job)?.map(redact) } : {}),
 		},
 		owner: normalizeOwner(job.owner),
 		...(job.createdBy ? { created_by: normalizeOwner(job.createdBy) } : {}),
-		...(job.tags ? { tags: job.tags.map(redact) } : {}),
-		...(job.labels
-			? { labels: Object.fromEntries(Object.entries(job.labels).map(([key, value]) => [key, redact(value)])) }
-			: {}),
-		...(job.timeout !== undefined ? { timeout_seconds: job.timeout } : {}),
+		...(tags ? { tags } : {}),
+		...(labels ? { labels } : {}),
+		...(typeof job.timeout === 'number' ? { timeout_seconds: job.timeout } : {}),
 		...(typeof job.schedulingTimeoutSeconds === 'number'
 			? { scheduling_timeout_seconds: job.schedulingTimeoutSeconds }
 			: {}),
@@ -81,10 +103,13 @@ export function toHfScheduledJobOutput(
 ): HfScheduledJobOutput {
 	const sensitiveValues = collectSensitiveValues(job.jobSpec, additionalSensitiveValues);
 	const redact = (value: string): string => redactSensitiveText(value, sensitiveValues);
+	const command = redactStrings(job.jobSpec.command, redact);
+	const args = redactStrings(job.jobSpec.arguments, redact);
+	const labels = redactLabels(job.jobSpec.labels, redact);
 	return {
 		id: job.id,
 		schedule: job.schedule,
-		suspended: job.suspend,
+		suspended: Boolean(job.suspend),
 		...(scheduledLastRun(job) ? { last_run: scheduledLastRun(job) } : {}),
 		...(scheduledNextRun(job) ? { next_run: scheduledNextRun(job) } : {}),
 		owner: normalizeOwner(job.owner),
@@ -92,8 +117,8 @@ export function toHfScheduledJobOutput(
 		job_spec: {
 			...(job.jobSpec.dockerImage ? { docker_image: redact(job.jobSpec.dockerImage) } : {}),
 			...(job.jobSpec.spaceId ? { space_id: redact(job.jobSpec.spaceId) } : {}),
-			...(job.jobSpec.command ? { command: job.jobSpec.command.map(redact) } : {}),
-			...(job.jobSpec.arguments ? { arguments: job.jobSpec.arguments.map(redact) } : {}),
+			...(command ? { command } : {}),
+			...(args ? { arguments: args } : {}),
 			environment_variable_names: Object.keys(job.jobSpec.environment ?? {}).sort(),
 			secret_names: secretNames(job.jobSpec.secrets),
 			flavor: job.jobSpec.flavor,
@@ -109,17 +134,13 @@ export function toHfScheduledJobOutput(
 							source: volume.source,
 							mount_path: volume.mountPath,
 							...(volume.revision ? { revision: volume.revision } : {}),
-							...(volume.readOnly !== undefined ? { read_only: volume.readOnly } : {}),
+							...(typeof volume.readOnly === 'boolean' ? { read_only: volume.readOnly } : {}),
 							...(volume.path ? { path: volume.path } : {}),
 						})),
 					}
 				: {}),
-			...(job.jobSpec.labels
-				? {
-						labels: Object.fromEntries(Object.entries(job.jobSpec.labels).map(([key, value]) => [key, redact(value)])),
-					}
-				: {}),
-			...(job.jobSpec.expose ? { exposed_ports: job.jobSpec.expose.ports } : {}),
+			...(labels ? { labels } : {}),
+			...(Array.isArray(job.jobSpec.expose?.ports) ? { exposed_ports: job.jobSpec.expose.ports } : {}),
 		},
 	};
 }

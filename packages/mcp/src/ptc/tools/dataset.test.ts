@@ -770,9 +770,33 @@ describe('datasets-server error classification', () => {
 		});
 	});
 
-	it('adds a concurrency hint on datasets-server HTTP 429', async () => {
+	it('retries HTTP 429 and succeeds when a subsequent attempt returns 200', async () => {
+		let calls = 0;
+		const fetch = mockFetch({
+			'/rows': () => {
+				calls++;
+				if (calls === 1) return new Response('too many', { status: 429, headers: { 'Retry-After': '0' } });
+				return Response.json({
+					features: [{ feature_idx: 0, name: 'text', type: { dtype: 'string', _type: 'Value' } }],
+					rows: [{ row_idx: 0, row: { text: 'ok' }, truncated_cells: [] }],
+					num_rows_total: 1,
+				});
+			},
+		});
+		const out = await call('hf_dataset_rows', { dataset: 'o/d', config: 'default', split: 'train' }, { fetch });
+		expect(calls).toBe(2);
+		expect(out.structured).toMatchObject({ returnedCount: 1 });
+	});
+
+	it('adds a concurrency hint on datasets-server HTTP 429 after exhausting retries without probing /splits', async () => {
+		let rowsCalls = 0;
 		const fetch429 = mockFetch({
-			'/rows': () => new Response('too many', { status: 429 }),
+			'/rows': () => {
+				rowsCalls++;
+				return new Response('too many', { status: 429, headers: { 'Retry-After': '0' } });
+			},
+			'/splits': () =>
+				Response.json({ splits: [{ dataset: 'o/d', config: 'default', split: 'train' }], pending: [], failed: [] }),
 		});
 		await expect(
 			call('hf_dataset_rows', { dataset: 'o/d', config: 'default', split: 'train' }, { fetch: fetch429 })
@@ -780,6 +804,125 @@ describe('datasets-server error classification', () => {
 			code: 'UPSTREAM_HTTP',
 			retryable: true,
 			message: expect.stringMatching(/rate limited.*concurrent/i) as unknown,
+		});
+		expect(rowsCalls).toBe(3);
+		expect(fetch429).toHaveBeenCalledTimes(3);
+	});
+
+	it('auto-resolves omitted config and split when /splits has exactly one split', async () => {
+		const fetch = mockFetch({
+			'/splits': () =>
+				Response.json({ splits: [{ dataset: 'o/d', config: 'en', split: 'train' }], pending: [], failed: [] }),
+			'/rows': (url) => {
+				expect(url.searchParams.get('config')).toBe('en');
+				expect(url.searchParams.get('split')).toBe('train');
+				return Response.json({
+					features: [{ feature_idx: 0, name: 'text', type: { dtype: 'string', _type: 'Value' } }],
+					rows: [{ row_idx: 0, row: { text: 'hi' }, truncated_cells: [] }],
+					num_rows_total: 1,
+				});
+			},
+		});
+		const out = await call('hf_dataset_rows', { dataset: 'o/d' }, { fetch });
+		expect(out.structured).toMatchObject({ config: 'en', split: 'train', returnedCount: 1 });
+	});
+
+	it('auto-resolves omitted split when the given config has exactly one split', async () => {
+		const fetch = mockFetch({
+			'/splits': () =>
+				Response.json({
+					splits: [
+						{ dataset: 'o/d', config: 'en', split: 'train' },
+						{ dataset: 'o/d', config: 'fr', split: 'train' },
+						{ dataset: 'o/d', config: 'fr', split: 'test' },
+					],
+					pending: [],
+					failed: [],
+				}),
+			'/rows': (url) => {
+				expect(url.searchParams.get('config')).toBe('en');
+				expect(url.searchParams.get('split')).toBe('train');
+				return Response.json({
+					features: [{ feature_idx: 0, name: 'text', type: { dtype: 'string', _type: 'Value' } }],
+					rows: [{ row_idx: 0, row: { text: 'bonjour' }, truncated_cells: [] }],
+					num_rows_total: 1,
+				});
+			},
+		});
+		const out = await call('hf_dataset_rows', { dataset: 'o/d', config: 'en' }, { fetch });
+		expect(out.structured).toMatchObject({ config: 'en', split: 'train' });
+	});
+
+	it('refuses to guess when omitted config/split matches multiple splits', async () => {
+		const fetch = mockFetch({
+			'/splits': () =>
+				Response.json({
+					splits: [
+						{ dataset: 'o/d', config: 'default', split: 'train' },
+						{ dataset: 'o/d', config: 'default', split: 'test' },
+					],
+					pending: [],
+					failed: [],
+				}),
+		});
+		await expect(call('hf_dataset_rows', { dataset: 'o/d' }, { fetch })).rejects.toMatchObject({
+			code: 'INVALID_ARGUMENT',
+			message: expect.stringMatching(/default\/train, default\/test/) as unknown,
+		});
+		await expect(
+			call('hf_dataset_rows', { dataset: 'o/d', config: 'no-such-config' }, { fetch })
+		).rejects.toMatchObject({
+			code: 'INVALID_ARGUMENT',
+			message: expect.stringMatching(/no matching config\/split.*default\/train, default\/test/) as unknown,
+		});
+	});
+
+	it('appends SQL quoting guidance when mode=filter returns HTTP 400 on a valid split', async () => {
+		const fetch = mockFetch({
+			'/filter': () => Response.json({ error: 'SQL syntax error' }, { status: 400 }),
+			'/splits': () =>
+				Response.json({ splits: [{ dataset: 'o/d', config: 'default', split: 'train' }], pending: [], failed: [] }),
+		});
+		await expect(
+			call('hf_dataset_rows', { dataset: 'o/d', config: 'default', split: 'train', where: "col = 'val'" }, { fetch })
+		).rejects.toMatchObject({
+			code: 'INVALID_ARGUMENT',
+			message: expect.stringContaining(
+				'where/orderby require double-quoted column names and single-quoted strings, e.g. "col" = \'val\'.'
+			) as unknown,
+		});
+	});
+
+	it('refuses auto-resolution when /splits has pending entries alongside one visible split', async () => {
+		let rowsCalled = false;
+		const fetch = mockFetch({
+			'/splits': () =>
+				Response.json({
+					splits: [{ dataset: 'o/d', config: 'en', split: 'train' }],
+					pending: [{ dataset: 'o/d', config: 'fr' }],
+					failed: [],
+				}),
+			'/rows': () => {
+				rowsCalled = true;
+				return Response.json({ features: [], rows: [], num_rows_total: 0 });
+			},
+		});
+		await expect(call('hf_dataset_rows', { dataset: 'o/d' }, { fetch })).rejects.toMatchObject({
+			code: 'INVALID_ARGUMENT',
+			message: expect.stringMatching(/incomplete.*1 pending.*en\/train/) as unknown,
+		});
+		expect(rowsCalled).toBe(false);
+	});
+
+	it('appends limit and Parquet guidance when mode=rows times out', async () => {
+		const fetch = vi.fn<typeof globalThis.fetch>().mockRejectedValue(new DOMException('timed out', 'AbortError'));
+		await expect(
+			call('hf_dataset_rows', { dataset: 'o/d', config: 'default', split: 'train' }, { fetch })
+		).rejects.toMatchObject({
+			code: 'UPSTREAM_UNAVAILABLE',
+			message: expect.stringContaining(
+				'Try a smaller limit, or inspect Parquet files with hf_repo_list_files / hf_job_run.'
+			) as unknown,
 		});
 	});
 });

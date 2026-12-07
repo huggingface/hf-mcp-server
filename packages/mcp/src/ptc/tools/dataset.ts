@@ -47,44 +47,96 @@ const VIEWER_UNSUPPORTED_CODES = new Set([
 	'ConfigNamesError',
 ]);
 
+const RETRY_429_DELAYS_MS = [400, 900] as const;
+const RETRY_429_MAX_DELAY_MS = 2_000;
+
+function retry429DelayMs(headers: Headers, attempt: number): number {
+	const header = headers.get('retry-after')?.trim();
+	const secs = header ? Number(header) : Number.NaN;
+	if (Number.isFinite(secs) && secs >= 0) {
+		return Math.min(RETRY_429_MAX_DELAY_MS, Math.max(0, Math.round(secs * 1000)));
+	}
+	return (RETRY_429_DELAYS_MS[attempt] ?? 900) + Math.floor(Math.random() * 150);
+}
+
+function sleepWithSignal(ms: number, signal?: AbortSignal): Promise<void> {
+	if (signal?.aborted) return Promise.reject(new PtcError('CANCELLED', 'request cancelled.'));
+	if (ms <= 0) return Promise.resolve();
+	return new Promise<void>((resolve, reject) => {
+		const onAbort = () => {
+			clearTimeout(timer);
+			reject(new PtcError('CANCELLED', 'request cancelled.'));
+		};
+		const timer = setTimeout(() => {
+			signal?.removeEventListener('abort', onAbort);
+			resolve();
+		}, ms);
+		signal?.addEventListener('abort', onAbort, { once: true });
+	});
+}
+
+function parseSplitPairs(data: Json): { config: string; split: string }[] {
+	return arr(data.splits).flatMap((raw) => {
+		const v = rec(raw);
+		const config = str(v?.config, 256);
+		const split = str(v?.split, 256);
+		return config && split ? [{ config, split }] : [];
+	});
+}
+
+function formatSplitSample(splits: { config: string; split: string }[]): string {
+	const sample = splits
+		.slice(0, 15)
+		.map((s) => `${s.config}/${s.split}`)
+		.join(', ');
+	const more = splits.length > 15 ? ` (+${String(splits.length - 15)} more)` : '';
+	return `${sample}${more}`;
+}
+
 async function viewer(path: string, params: Record<string, string | undefined>, ctx: PtcContext): Promise<Json> {
 	const search = new URLSearchParams();
 	for (const [key, value] of Object.entries(params)) if (value !== undefined) search.set(key, value);
 	const subject = `dataset viewer ${path.slice(1)}`;
-	const res = await hubFetch(
-		{
-			origin: DATASETS_SERVER_ORIGIN,
-			path,
-			params: search,
-			subject,
-			timeoutMs: 20_000,
-			allowStatus: [429, 500, 501],
-		},
-		ctx
-	);
-	if (res.status === 429) {
-		throw new PtcError(
-			'UPSTREAM_HTTP',
-			`${subject}: rate limited (HTTP 429); reduce concurrent requests and retry.`,
-			true
+	for (let attempt = 0; ; attempt++) {
+		const res = await hubFetch(
+			{
+				origin: DATASETS_SERVER_ORIGIN,
+				path,
+				params: search,
+				subject,
+				timeoutMs: 20_000,
+				allowStatus: [429, 500, 501],
+			},
+			ctx
 		);
-	}
-	if (res.status === 501 || res.status === 500) {
-		const rawCode = res.headers.get('x-error-code')?.trim();
-		const knownCode = rawCode && VIEWER_UNSUPPORTED_CODES.has(rawCode) ? rawCode : undefined;
-		if (res.status === 501 || knownCode) {
-			const detail = knownCode ? ` (${knownCode})` : '';
+		if (res.status === 429) {
+			if (attempt < RETRY_429_DELAYS_MS.length) {
+				await sleepWithSignal(retry429DelayMs(res.headers, attempt), ctx.signal);
+				continue;
+			}
 			throw new PtcError(
-				'UNSUPPORTED',
-				`Dataset Viewer is unavailable/unsupported for this dataset${detail}; inspect files with hf_repo_list_files / hf_repo_read_text.`,
-				false
+				'UPSTREAM_HTTP',
+				`${subject}: rate limited (HTTP 429); reduce concurrent requests and retry.`,
+				true
 			);
 		}
-		throw ptcHttpError(res.status, subject, res.headers.get('x-error-message'));
+		if (res.status === 501 || res.status === 500) {
+			const rawCode = res.headers.get('x-error-code')?.trim();
+			const knownCode = rawCode && VIEWER_UNSUPPORTED_CODES.has(rawCode) ? rawCode : undefined;
+			if (res.status === 501 || knownCode) {
+				const detail = knownCode ? ` (${knownCode})` : '';
+				throw new PtcError(
+					'UNSUPPORTED',
+					`Dataset Viewer is unavailable/unsupported for this dataset${detail}; inspect files with hf_repo_list_files / hf_repo_read_text.`,
+					false
+				);
+			}
+			throw ptcHttpError(res.status, subject, res.headers.get('x-error-message'));
+		}
+		const data = rec(res.data);
+		if (!data) throw new PtcError('UPSTREAM_RESPONSE', `${subject}: malformed upstream data.`);
+		return data;
 	}
-	const data = rec(res.data);
-	if (!data) throw new PtcError('UPSTREAM_RESPONSE', `${subject}: malformed upstream data.`);
-	return data;
 }
 
 /**
@@ -746,12 +798,24 @@ const rowsTool = definePtcTool({
 	family: 'dataset',
 	title: 'Read rows from a Hugging Face dataset',
 	description:
-		'Read Hugging Face dataset rows (samples, previews, records) for a chosen subset and split. Use the Dataset Viewer to filter and sort with SQL-like expressions, or choose a separate full-text search in string columns. Returns row values and indices, column names and types, and indicators of truncated cells. Pages contain up to 100 rows; continue with nextCursor, or start at a row with offset. See hf_dataset_structure.',
+		'Read Hugging Face dataset rows (samples, previews, records) for a chosen subset and split. Use the Dataset Viewer to filter and sort with SQL-like expressions, or choose a separate full-text search in string columns. Returns row values and indices, column names and types, and indicators of truncated cells. Pages contain up to 100 rows; continue with nextCursor, or start at a row with offset. Avoid large parallel bursts (datasets-server rate-limits bursts; use hf_job_run or Parquet files for bulk scans). See hf_dataset_structure.',
 	input: z
 		.object({
 			dataset: refSchema.describe('Dataset: hf://datasets/owner/name (preferred), "owner/name" or URL.'),
-			config: z.string().min(1).max(256).describe('Config from hf_dataset_structure splits[].config, e.g. "default".'),
-			split: z.string().min(1).max(256).describe('Split from hf_dataset_structure splits[].split, e.g. "train".'),
+			config: z
+				.string()
+				.min(1)
+				.max(256)
+				.optional()
+				.describe(
+					'Config from hf_dataset_structure splits[].config, e.g. "default". Auto-resolved only when unambiguous.'
+				),
+			split: z
+				.string()
+				.min(1)
+				.max(256)
+				.optional()
+				.describe('Split from hf_dataset_structure splits[].split, e.g. "train". Auto-resolved only when unambiguous.'),
 			offset: z.number().int().min(0).default(0).describe('First row index.'),
 			limit: z.number().int().min(1).max(100).default(20).describe('Rows to return (max 100).'),
 			where: z
@@ -831,11 +895,56 @@ const rowsTool = definePtcTool({
 			: input.where || input.orderby
 				? 'filter'
 				: 'rows';
+		let config = input.config;
+		let split = input.split;
+		let resolvedFromSplits = false;
+		if (!config || !split) {
+			const splitsData = await viewer('/splits', { dataset: dataset.id }, ctx).catch(async (error: unknown) => {
+				if (
+					error instanceof PtcError &&
+					(error.code === 'NOT_FOUND' || error.code === 'AUTH_REQUIRED' || error.code === 'FORBIDDEN')
+				) {
+					throw await diagnoseViewerError(dataset.id, error, ctx);
+				}
+				throw error;
+			});
+			const known = parseSplitPairs(splitsData);
+			const pendingCount = arr(splitsData.pending).length;
+			const failedCount = arr(splitsData.failed).length;
+			const incomplete = pendingCount > 0 || failedCount > 0;
+			const matching = known.filter((s) => (!config || s.config === config) && (!split || s.split === split));
+			if (matching.length === 1 && matching[0] && !incomplete) {
+				config = matching[0].config;
+				split = matching[0].split;
+				resolvedFromSplits = true;
+			} else if (incomplete && matching.length <= 1) {
+				const available = matching.length > 0 ? ` Currently listed: ${formatSplitSample(matching)}.` : '';
+				if (matching.length === 0 && pendingCount > 0) {
+					throw new PtcError(
+						'UPSTREAM_UNAVAILABLE',
+						`Dataset Viewer splits for ${dataset.id} are still processing; retry shortly or pass config and split explicitly.`,
+						true
+					);
+				}
+				throw new PtcError(
+					'INVALID_ARGUMENT',
+					`splits for dataset ${dataset.id} are incomplete (${String(pendingCount)} pending, ${String(failedCount)} failed); pass config and split explicitly or retry later.${available}`
+				);
+			} else if (matching.length === 0) {
+				const detail = known.length > 0 ? ` Available: ${formatSplitSample(known)}.` : '';
+				throw new PtcError('INVALID_ARGUMENT', `no matching config/split found for dataset ${dataset.id}.${detail}`);
+			} else {
+				throw new PtcError(
+					'INVALID_ARGUMENT',
+					`config and split are ambiguous for dataset ${dataset.id}; pass config and split explicitly. Available: ${formatSplitSample(matching)}.`
+				);
+			}
+		}
 		const binding = [
 			'hf_dataset_rows',
 			dataset.id,
-			input.config,
-			input.split,
+			config,
+			split,
 			input.where,
 			input.orderby,
 			input.search,
@@ -847,8 +956,8 @@ const rowsTool = definePtcTool({
 			`/${mode}`,
 			{
 				dataset: dataset.id,
-				config: input.config,
-				split: input.split,
+				config,
+				split,
 				offset: String(offset),
 				length: String(input.limit),
 				where: input.where,
@@ -857,7 +966,11 @@ const rowsTool = definePtcTool({
 			},
 			ctx
 		).catch(async (error: unknown) => {
+			const isRateLimit =
+				error instanceof PtcError && error.code === 'UPSTREAM_HTTP' && error.message.includes('HTTP 429');
 			if (
+				!resolvedFromSplits &&
+				!isRateLimit &&
 				error instanceof PtcError &&
 				(error.code === 'INVALID_ARGUMENT' || error.code === 'NOT_FOUND' || error.code === 'UPSTREAM_HTTP')
 			) {
@@ -866,21 +979,11 @@ const rowsTool = definePtcTool({
 				let notFound: PtcError | undefined;
 				try {
 					const splitsData = await viewer('/splits', { dataset: dataset.id }, ctx);
-					const known = arr(splitsData.splits).flatMap((raw) => {
-						const v = rec(raw);
-						const cfg = str(v?.config, 256);
-						const sp = str(v?.split, 256);
-						return cfg && sp ? [{ config: cfg, split: sp }] : [];
-					});
-					if (known.length > 0 && !known.some((s) => s.config === input.config && s.split === input.split)) {
-						const sample = known
-							.slice(0, 15)
-							.map((s) => `${s.config}/${s.split}`)
-							.join(', ');
-						const more = known.length > 15 ? ` (+${String(known.length - 15)} more)` : '';
+					const known = parseSplitPairs(splitsData);
+					if (known.length > 0 && !known.some((s) => s.config === config && s.split === split)) {
 						notFound = new PtcError(
 							'INVALID_ARGUMENT',
-							`split "${input.split}" in config "${input.config}" not found for dataset ${dataset.id}. Available: ${sample}${more}.`
+							`split "${split}" in config "${config}" not found for dataset ${dataset.id}. Available: ${formatSplitSample(known)}.`
 						);
 					}
 				} catch (splitError) {
@@ -893,6 +996,20 @@ const rowsTool = definePtcTool({
 				(error.code === 'NOT_FOUND' || error.code === 'AUTH_REQUIRED' || error.code === 'FORBIDDEN')
 			) {
 				throw await diagnoseViewerError(dataset.id, error, ctx);
+			}
+			if (mode === 'filter' && error instanceof PtcError && error.code === 'INVALID_ARGUMENT') {
+				throw new PtcError(
+					error.code,
+					`${error.message} where/orderby require double-quoted column names and single-quoted strings, e.g. "col" = 'val'.`,
+					error.retryable
+				);
+			}
+			if (mode === 'rows' && error instanceof PtcError && error.code === 'UPSTREAM_UNAVAILABLE') {
+				throw new PtcError(
+					error.code,
+					`${error.message} Try a smaller limit, or inspect Parquet files with hf_repo_list_files / hf_job_run.`,
+					error.retryable
+				);
 			}
 			// The Viewer's filter/search endpoints fail more often than plain row reads.
 			if (mode !== 'rows' && error instanceof PtcError && error.retryable)
@@ -953,8 +1070,8 @@ const rowsTool = definePtcTool({
 			(consumed < rawRows.length || (total !== undefined ? nextOffset < total : rawRows.length >= input.limit));
 		return {
 			dataset,
-			config: input.config,
-			split: input.split,
+			config,
+			split,
 			mode,
 			columns: cols,
 			items,

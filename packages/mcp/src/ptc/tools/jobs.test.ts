@@ -66,6 +66,7 @@ interface Route {
 	method?: string;
 	path: string;
 	body?: unknown;
+	text?: string;
 	status?: number;
 	headers?: Record<string, string>;
 }
@@ -77,6 +78,9 @@ function router(routes: Route[]) {
 		calls.push({ method, url, body: init?.body ? (JSON.parse(init.body as string) as unknown) : undefined });
 		const route = routes.find((r) => r.path === url.pathname && (r.method ?? 'GET') === method);
 		if (!route) return Promise.resolve(new Response('missing', { status: 404 }));
+		if (route.text !== undefined) {
+			return Promise.resolve(new Response(route.text, { status: route.status ?? 200, headers: route.headers }));
+		}
 		if (route.body === undefined) return Promise.resolve(new Response(null, { status: route.status ?? 200 }));
 		return Promise.resolve(Response.json(route.body, { status: route.status ?? 200, headers: route.headers }));
 	});
@@ -480,6 +484,15 @@ describe('hf_jobs_list', () => {
 			callPtcTool(tool('hf_jobs_list'), { kind: 'scheduled', stagesAny: ['RUNNING'] }, { ...ctxBase, fetch })
 		).rejects.toMatchObject({ code: 'INVALID_ARGUMENT' });
 	});
+
+	it('lists jobs with timeout: null without failing schema validation', async () => {
+		const { fetch } = router([{ path: '/api/jobs/alice', body: [job({ id: 'job-null-timeout', timeout: null })] }]);
+		const { structured } = await callPtcTool(tool('hf_jobs_list'), {}, { ...ctxBase, fetch });
+		const items = structured.items as Array<Record<string, unknown>>;
+		expect(items).toHaveLength(1);
+		expect(items[0]?.id).toBe('job-null-timeout');
+		expect(items[0]?.timeoutSeconds).toBeUndefined();
+	});
 });
 
 describe('hf_jobs_list paging (limit)', () => {
@@ -673,6 +686,44 @@ describe('hf_job_get / logs / cancel / update', () => {
 		expect(calls[0]?.body).toEqual({ labels: { a: 'b' } });
 		expect(calls[1]?.body).toEqual({ schedule: '@hourly' });
 		expect(structured).toMatchObject({ scheduledJob: { schedule: '@hourly' }, triggeredJob: { id: 'run9' } });
+	});
+
+	it('handles plain-text "OK" responses for suspend, resume, and run_now', async () => {
+		const { fetch, calls } = router([
+			{ method: 'POST', path: '/api/scheduled-jobs/alice/sch1/suspend', text: 'OK' },
+			{ method: 'POST', path: '/api/scheduled-jobs/alice/sch1/resume', text: 'OK' },
+			{ method: 'POST', path: '/api/scheduled-jobs/alice/sch1/run', text: 'OK' },
+			{ path: '/api/scheduled-jobs/alice/sch1', body: scheduled({ suspend: true }) },
+		]);
+		const suspended = await callPtcTool(
+			tool('hf_job_update'),
+			{ job: 'sch1', kind: 'scheduled', action: 'suspend' },
+			{ ...ctxBase, fetch }
+		);
+		expect(suspended.structured).toMatchObject({ scheduledJob: { id: 'sch1', suspended: true } });
+
+		const resumed = await callPtcTool(
+			tool('hf_job_update'),
+			{ job: 'sch1', kind: 'scheduled', action: 'resume' },
+			{ ...ctxBase, fetch }
+		);
+		expect(resumed.structured).toMatchObject({ scheduledJob: { id: 'sch1' } });
+
+		const ran = await callPtcTool(
+			tool('hf_job_update'),
+			{ job: 'sch1', kind: 'scheduled', action: 'run_now' },
+			{ ...ctxBase, fetch }
+		);
+		expect(ran.structured).toMatchObject({ scheduledJob: { id: 'sch1' } });
+		expect(ran.structured.triggeredJob).toBeUndefined();
+		expect(calls.map((c) => `${c.method} ${c.url.pathname}`)).toEqual([
+			'POST /api/scheduled-jobs/alice/sch1/suspend',
+			'GET /api/scheduled-jobs/alice/sch1',
+			'POST /api/scheduled-jobs/alice/sch1/resume',
+			'GET /api/scheduled-jobs/alice/sch1',
+			'POST /api/scheduled-jobs/alice/sch1/run',
+			'GET /api/scheduled-jobs/alice/sch1',
+		]);
 	});
 
 	it('keeps a successful run_now when the read-back fails', async () => {

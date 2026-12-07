@@ -50,15 +50,22 @@ interface Target {
 	path: string;
 }
 
-/** Parse a repository/file Ref. Bare IDs are models (the hf_fs convention); `revision` overrides the ref. */
-function target(ref: string, revision?: string): Target {
+function parseTarget(ref: string, revision?: string): { target: Target; implicitKind: boolean } {
 	// "owner/name/path/to/file" is accepted as a model file (the hf:// shorthand).
 	const shorthand = !/^[a-z]+:\/\//i.test(ref) && ref.split('/').filter(Boolean).length > 2;
-	const parsed = parseRef(shorthand && !/^(models|datasets|spaces|buckets)\//.test(ref) ? `hf://${ref}` : ref, 'model');
+	const parsed = parseRef(shorthand && !/^(models|datasets|spaces|buckets)\//.test(ref) ? `hf://${ref}` : ref);
 	const kind = parsed.kind ?? 'model';
 	const rev = revision ?? parsed.revision;
 	if (kind === 'bucket' && rev) throw new PtcError('INVALID_ARGUMENT', 'buckets have no revisions; omit revision.');
-	return { kind, id: parsed.id, path: parsed.path, ...(rev ? { revision: rev } : {}) };
+	return {
+		target: { kind, id: parsed.id, path: parsed.path, ...(rev ? { revision: rev } : {}) },
+		implicitKind: parsed.kind === undefined,
+	};
+}
+
+/** Parse a repository/file Ref. Bare IDs are models (the hf_fs convention); `revision` overrides the ref. */
+function target(ref: string, revision?: string): Target {
+	return parseTarget(ref, revision).target;
 }
 
 const rev = (t: Target): string => encodeURIComponent(t.revision ?? 'main');
@@ -681,7 +688,9 @@ const repoInfoTool = definePtcTool({
 const MAX_SCAN_PAGES = 10;
 const PATH_SEARCH_LIMIT = 100;
 
-const cursorState = z.object({ c: z.string().max(8192).optional(), s: z.number().int().min(0) }).strict();
+const cursorState = z
+	.object({ c: z.string().max(8192).optional(), s: z.number().int().min(0), k: z.enum(REPO_KINDS).optional() })
+	.strict();
 type CursorState = z.infer<typeof cursorState>;
 
 function decodeState(raw: string | undefined): CursorState | undefined {
@@ -846,27 +855,22 @@ const listFilesTool = definePtcTool({
 	access: 'anonymous',
 	annotations: READ_ONLY,
 	run: async (input, ctx) => {
-		const t = target(input.repo, input.revision);
-		if (t.kind === 'bucket' && input.expand)
+		const { target: parsedTarget, implicitKind } = parseTarget(input.repo, input.revision);
+		if (parsedTarget.kind === 'bucket' && input.expand)
 			throw new PtcError('INVALID_ARGUMENT', 'expand is not supported for buckets.');
 		const filters: Filters = {
-			base: joinPath(t.path, input.path),
+			base: joinPath(parsedTarget.path, input.path),
 			...(input.kind ? { type: input.kind } : {}),
 			...(input.glob ? { glob: input.glob } : {}),
 			...(input.pathContains ? { pathContains: input.pathContains } : {}),
 		};
-		if (filters.pathContains && t.kind !== 'bucket' && !input.cursor) {
-			const indexed = await pathIndexSearch(t, filters, Math.min(input.limit, PATH_SEARCH_LIMIT), ctx);
-			if (indexed) return indexed;
-		}
-
 		// Globs match at any depth below `path` (basename patterns) or relative to it, so they always scan recursively.
 		const recursive = input.recursive || Boolean(filters.pathContains || filters.glob);
 		const binding = [
 			'hf_repo_list_files',
-			t.kind,
-			t.id,
-			t.revision ?? null,
+			implicitKind ? 'auto' : parsedTarget.kind,
+			parsedTarget.id,
+			parsedTarget.revision ?? null,
 			filters,
 			recursive,
 			input.expand,
@@ -876,54 +880,114 @@ const listFilesTool = definePtcTool({
 		const upstreamMax = input.expand ? 100 : 1000;
 		const filtering = Boolean(filters.glob || filters.pathContains || filters.type);
 		const pageSize = filtering ? upstreamMax : Math.min(input.limit, upstreamMax);
-		const treeBase =
-			t.kind === 'bucket' ? `/api/buckets/${encodeId(t.id)}/tree` : `${apiRoot(t.kind, t.id)}/tree/${rev(t)}`;
-		// Bucket /tree/:path treats an undecoded prefix without a trailing slash as a file-or-prefix match
-		// while emitting `%2F` in its Link header; `%2F` pins folder-boundary semantics and Link parity.
-		const path = filters.base ? `${treeBase}/${encodePath(filters.base)}${t.kind === 'bucket' ? '%2F' : ''}` : treeBase;
-		// Send exactly what the endpoint echoes in its Link header (the pagination guard compares them):
-		// bucket trees drop expand and always echo sort=path&direction=asc when those are sent.
-		const params =
-			t.kind === 'bucket'
-				? new URLSearchParams({ recursive: String(recursive), limit: String(pageSize), sort: 'path', direction: 'asc' })
-				: new URLSearchParams({ recursive: String(recursive), expand: String(input.expand), limit: String(pageSize) });
-
 		const match = matcher(filters);
-		const items: FileEntry[] = [];
-		let state: CursorState = opened ?? { s: 0 };
-		let next: CursorState | null = null;
-		for (let pages = 0; ; pages++) {
-			if (pages >= MAX_SCAN_PAGES) {
-				next = state;
-				break;
+
+		const listForTarget = async (t: Target, onPageFetched?: () => void): Promise<z.input<typeof listOutput>> => {
+			if (filters.pathContains && t.kind !== 'bucket' && !input.cursor) {
+				const indexed = await pathIndexSearch(t, filters, Math.min(input.limit, PATH_SEARCH_LIMIT), ctx);
+				if (indexed) return indexed;
 			}
-			// requestPage maps upstream statuses to sanitized PtcErrors (NOT_FOUND, AUTH_REQUIRED, ...).
-			const page = await requestPage(path, params, state.c, ctx, pageSize);
-			let i = state.s;
-			for (; i < page.rows.length && items.length < input.limit; i++) {
-				const entry = toEntry(t, page.rows[i]);
-				if (entry && match(entry)) items.push(entry);
+			const treeBase =
+				t.kind === 'bucket' ? `/api/buckets/${encodeId(t.id)}/tree` : `${apiRoot(t.kind, t.id)}/tree/${rev(t)}`;
+			// Bucket /tree/:path treats an undecoded prefix without a trailing slash as a file-or-prefix match
+			// while emitting `%2F` in its Link header; `%2F` pins folder-boundary semantics and Link parity.
+			const path = filters.base
+				? `${treeBase}/${encodePath(filters.base)}${t.kind === 'bucket' ? '%2F' : ''}`
+				: treeBase;
+			// Send exactly what the endpoint echoes in its Link header (the pagination guard compares them):
+			// bucket trees drop expand and always echo sort=path&direction=asc when those are sent.
+			const params =
+				t.kind === 'bucket'
+					? new URLSearchParams({
+							recursive: String(recursive),
+							limit: String(pageSize),
+							sort: 'path',
+							direction: 'asc',
+						})
+					: new URLSearchParams({
+							recursive: String(recursive),
+							expand: String(input.expand),
+							limit: String(pageSize),
+						});
+
+			const items: FileEntry[] = [];
+			let state: CursorState = opened ?? { s: 0 };
+			let next: CursorState | null = null;
+			for (let pages = 0; ; pages++) {
+				if (pages >= MAX_SCAN_PAGES) {
+					next = state;
+					break;
+				}
+				// requestPage maps upstream statuses to sanitized PtcErrors (NOT_FOUND, AUTH_REQUIRED, ...).
+				const page = await requestPage(path, params, state.c, ctx, pageSize);
+				onPageFetched?.();
+				let i = state.s;
+				for (; i < page.rows.length && items.length < input.limit; i++) {
+					const entry = toEntry(t, page.rows[i]);
+					if (entry && match(entry)) items.push(entry);
+				}
+				if (i < page.rows.length) {
+					next = { ...(state.c ? { c: state.c } : {}), s: i };
+					break;
+				}
+				if (!page.nextCursor) break;
+				state = { c: page.nextCursor, s: 0 };
+				if (items.length >= input.limit) {
+					next = state;
+					break;
+				}
 			}
-			if (i < page.rows.length) {
-				next = { ...(state.c ? { c: state.c } : {}), s: i };
-				break;
-			}
-			if (!page.nextCursor) break;
-			state = { c: page.nextCursor, s: 0 };
-			if (items.length >= input.limit) {
-				next = state;
-				break;
+			return {
+				repo: repoRef(t.kind, t.id),
+				...(t.revision ? { revision: t.revision } : {}),
+				path: filters.base,
+				items,
+				returnedCount: items.length,
+				nextCursor: next
+					? sealCursor(binding, ctx, JSON.stringify({ ...next, ...(implicitKind ? { k: t.kind } : {}) }))
+					: null,
+				completeness: { hasMore: next !== null },
+			};
+		};
+
+		if (!implicitKind || opened) {
+			const resolved: Target = opened?.k ? { ...parsedTarget, kind: opened.k } : parsedTarget;
+			return listForTarget(resolved);
+		}
+		const hasPathOrRev = Boolean(filters.base || parsedTarget.revision);
+		for (const kind of ['model', 'dataset', 'space'] as const) {
+			let fetchedPage = false;
+			try {
+				return await listForTarget({ ...parsedTarget, kind }, () => {
+					fetchedPage = true;
+				});
+			} catch (error) {
+				// Anonymous calls get 401 for missing repos too (same Hub repo guard as hf_repo_info).
+				const isMissingCandidate =
+					!fetchedPage &&
+					error instanceof PtcError &&
+					!(error instanceof PtcRepoMovedError) &&
+					(error.code === 'NOT_FOUND' || (error.code === 'AUTH_REQUIRED' && !ctx.hfToken));
+				if (!isMissingCandidate) throw error;
+				if (hasPathOrRev) {
+					// Distinguish a missing path/revision in an existing repo from a missing repo.
+					const probe = await hubFetch(
+						{
+							path: apiRoot(kind, parsedTarget.id),
+							subject: `${kind} ${parsedTarget.id}`,
+							allowStatus: [401, 404],
+							as: 'none',
+						},
+						ctx
+					);
+					if (probe.status === 200 || (probe.status === 401 && ctx.hfToken)) throw error;
+				}
 			}
 		}
-		return {
-			repo: repoRef(t.kind, t.id),
-			...(t.revision ? { revision: t.revision } : {}),
-			path: filters.base,
-			items,
-			returnedCount: items.length,
-			nextCursor: next ? sealCursor(binding, ctx, JSON.stringify(next)) : null,
-			completeness: { hasMore: next !== null },
-		};
+		throw new PtcError(
+			'NOT_FOUND',
+			`${parsedTarget.id} not found as a model, dataset or Space (or not visible to this token). For buckets pass hf://buckets/${parsedTarget.id}.`
+		);
 	},
 });
 

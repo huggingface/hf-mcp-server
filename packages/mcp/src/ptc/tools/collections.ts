@@ -1,7 +1,7 @@
 import { z } from 'zod';
 import { completenessSchema } from '../core/completeness.js';
 import { PtcError } from '../core/errors.js';
-import { hubFetch, requestPage } from '../core/hub-http.js';
+import { hubFetch, requestPage, type HubFetchRequest, type HubFetchResponse } from '../core/hub-http.js';
 import {
 	collectionItem,
 	paperItem,
@@ -12,7 +12,7 @@ import {
 	repoItem,
 	type PtcItem,
 } from '../core/refs.js';
-import { definePtcTool, READ_ONLY, type PtcTool } from '../core/tool.js';
+import { definePtcTool, READ_ONLY, type PtcContext, type PtcTool } from '../core/tool.js';
 import { PAPER_REF } from '../listing/schemas.js';
 
 type Json = Record<string, unknown>;
@@ -243,6 +243,37 @@ function historyOf(value: unknown): z.infer<typeof historyEntry>[] {
 	});
 }
 
+/**
+ * Fetch a collection endpoint, falling back anonymously when an authenticated call fails with
+ * FORBIDDEN or AUTH_REQUIRED (e.g. OAuth tokens lacking collection.read on public collections).
+ * Rethrows the original error if the anonymous retry fails with an auth or not-found error.
+ */
+async function fetchCollectionWithAnonFallback(request: HubFetchRequest, ctx: PtcContext): Promise<HubFetchResponse> {
+	try {
+		return await hubFetch(request, ctx);
+	} catch (error) {
+		if (
+			!(error instanceof PtcError) ||
+			(error.code !== 'FORBIDDEN' && error.code !== 'AUTH_REQUIRED') ||
+			!ctx.hfToken
+		) {
+			throw error;
+		}
+		const anonCtx: PtcContext = { ...ctx, hfToken: undefined };
+		try {
+			return await hubFetch(request, anonCtx);
+		} catch (anonError) {
+			if (
+				anonError instanceof PtcError &&
+				(anonError.code === 'FORBIDDEN' || anonError.code === 'AUTH_REQUIRED' || anonError.code === 'NOT_FOUND')
+			) {
+				throw error;
+			}
+			throw anonError;
+		}
+	}
+}
+
 const hfCollectionGet = definePtcTool({
 	name: 'hf_collection_get',
 	family: 'collections',
@@ -286,7 +317,7 @@ const hfCollectionGet = definePtcTool({
 		const slug = parseCollectionRef(input.collection);
 		const path = `/api/collections/${slug.split('/').map(encodeURIComponent).join('/')}`;
 		// A renamed owner answers with a same-host 307 to the new path; follow it (Hub hosts only).
-		const { data } = await hubFetch({ path, subject: 'collection', followRedirects: true }, ctx);
+		const { data } = await fetchCollectionWithAnonFallback({ path, subject: 'collection', followRedirects: true }, ctx);
 		const summary = isRecord(data) ? summaryOf({ ...data, slug: str(data.slug, 300) ?? slug }) : undefined;
 		if (!isRecord(data) || !summary)
 			throw new PtcError('UPSTREAM_RESPONSE', 'collection: unexpected upstream response.');
@@ -296,7 +327,7 @@ const hfCollectionGet = definePtcTool({
 		let history: z.infer<typeof historyEntry>[] | undefined;
 		let allHistory: z.infer<typeof historyEntry>[] | undefined;
 		if (input.includeHistory) {
-			const response = await hubFetch(
+			const response = await fetchCollectionWithAnonFallback(
 				{ path: `${path}/history`, subject: 'collection history', followRedirects: true },
 				ctx
 			);

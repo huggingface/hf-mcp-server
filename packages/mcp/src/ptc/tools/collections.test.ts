@@ -258,6 +258,63 @@ describe('collections tools', () => {
 		).rejects.toMatchObject({ code: 'NOT_FOUND' });
 	});
 
+	it('hf_collection_get falls back anonymously on 403 for public collections and history', async () => {
+		const authHeaders: Array<string | null> = [];
+		const fetch = vi.fn<typeof globalThis.fetch>((input, init) => {
+			const url = new URL(typeof input === 'string' ? input : input instanceof URL ? input.href : input.url);
+			const auth = new Headers(init?.headers).get('authorization');
+			authHeaders.push(auth);
+			if (auth) return Promise.resolve(new Response('forbidden', { status: 403 }));
+			if (url.pathname === '/api/collections/MiniMaxAI/minimax-m1-6850') {
+				return Promise.resolve(Response.json(collection));
+			}
+			if (url.pathname === '/api/collections/MiniMaxAI/minimax-m1-6850/history') {
+				return Promise.resolve(
+					Response.json([
+						{
+							type: 'add',
+							repo: { name: 'MiniMaxAI/MiniMax-M1-80k', type: 'model' },
+							date: '2025-07-03T10:12:15.000Z',
+							author: { name: 'MiniMax-AI' },
+						},
+					])
+				);
+			}
+			return Promise.resolve(new Response('missing', { status: 404 }));
+		});
+		const r = await callPtcTool(
+			tool('hf_collection_get'),
+			{ collection: 'MiniMaxAI/minimax-m1-6850', includeHistory: true },
+			{ fetch, hfToken: 'hf_oauth_token' }
+		);
+		expect(r.structured).toMatchObject({
+			kind: 'collection',
+			id: 'MiniMaxAI/minimax-m1-6850',
+			returnedCount: 4,
+		});
+		expect(r.structured.history).toHaveLength(1);
+		expect(authHeaders).toEqual(['Bearer hf_oauth_token', null, 'Bearer hf_oauth_token', null]);
+	});
+
+	it('hf_collection_get rethrows original FORBIDDEN when anonymous retry fails for private collections', async () => {
+		for (const anonStatus of [401, 403, 404]) {
+			const authHeaders: Array<string | null> = [];
+			const fetch = vi.fn<typeof globalThis.fetch>((_input, init) => {
+				const auth = new Headers(init?.headers).get('authorization');
+				authHeaders.push(auth);
+				return Promise.resolve(new Response('denied', { status: auth ? 403 : anonStatus }));
+			});
+			await expect(
+				callPtcTool(
+					tool('hf_collection_get'),
+					{ collection: 'PrivateOrg/secret-123' },
+					{ fetch, hfToken: 'hf_oauth_token' }
+				)
+			).rejects.toMatchObject({ code: 'FORBIDDEN' });
+			expect(authHeaders).toEqual(['Bearer hf_oauth_token', null]);
+		}
+	});
+
 	it('hf_collections_search adds a substring-matching hint when query returns zero results', async () => {
 		const { ctx } = mockCtx({ '/api/collections': { body: [] } });
 		const r = await callPtcTool(tool('hf_collections_search'), { query: 'video generation models' }, ctx);

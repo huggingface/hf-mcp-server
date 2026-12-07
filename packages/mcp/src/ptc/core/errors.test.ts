@@ -71,4 +71,16 @@ describe('toPtcError', () => {
 		expect(unsupported.code).toBe('UNSUPPORTED');
 		expect(unsupported.retryable).toBe(false);
 	});
+
+	it('maps 402 to non-retryable FORBIDDEN and 429 to retryable UPSTREAM_HTTP', () => {
+		const payment = map({ statusCode: 402 });
+		expect(payment.code).toBe('FORBIDDEN');
+		expect(payment.retryable).toBe(false);
+		expect(payment.message).toBe('subject: billing, payment method, or PRO subscription required (HTTP 402).');
+
+		const rateLimited = map({ statusCode: 429 });
+		expect(rateLimited.code).toBe('UPSTREAM_HTTP');
+		expect(rateLimited.retryable).toBe(true);
+		expect(rateLimited.message).toBe('subject: rate limited by upstream (HTTP 429); retry after a short delay.');
+	});
 });

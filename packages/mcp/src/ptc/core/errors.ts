@@ -78,6 +78,9 @@ export function ptcHttpError(status: number, subject = 'resource', upstreamMessa
 		if (denial) error.denial = denial;
 		return error;
 	}
+	if (status === 402) {
+		return new PtcError('FORBIDDEN', `${subject}: billing, payment method, or PRO subscription required (HTTP 402).`);
+	}
 	if (status === 404) return new PtcError('NOT_FOUND', `${subject} not found (or not visible to this token).`);
 	if (status === 409) return new PtcError('CONFLICT', `${subject}: conflict (it may already exist).`);
 	if (status === 412) {
@@ -89,8 +92,15 @@ export function ptcHttpError(status: number, subject = 'resource', upstreamMessa
 	}
 	if (status === 400 || status === 422)
 		return new PtcError('INVALID_ARGUMENT', `${subject}: request rejected by the Hub.`);
+	if (status === 429) {
+		return new PtcError(
+			'UPSTREAM_HTTP',
+			`${subject}: rate limited by upstream (HTTP 429); retry after a short delay.`,
+			true
+		);
+	}
 	if (status === 501) return new PtcError('UNSUPPORTED', `${subject}: not supported by upstream (HTTP 501).`, false);
-	return new PtcError('UPSTREAM_HTTP', `${subject}: upstream HTTP ${String(status)}.`, status === 429 || status >= 500);
+	return new PtcError('UPSTREAM_HTTP', `${subject}: upstream HTTP ${String(status)}.`, status >= 500);
 }
 
 /**
