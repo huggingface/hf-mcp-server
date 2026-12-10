@@ -244,12 +244,12 @@ describe('Skills dashboard', () => {
 		const html = renderToStaticMarkup(React.createElement(SkillsMetricsCard));
 		expect(html).toContain('Loading Skills metrics');
 		for (const text of [
-			'value="15m"',
-			'value="1h"',
-			'value="24h"',
-			'All profiles',
-			'value="legacy"',
-			'value="ptc"',
+			'>15m<',
+			'>1h<',
+			'>24h<',
+			'>All<',
+			'>legacy<',
+			'>ptc<',
 			'maxLength="128"',
 			'Client name or version',
 			'value="skills/directory-read"',
@@ -292,8 +292,9 @@ describe('Skills dashboard', () => {
 			'1/2',
 			'Catalog ready · 4 skills · 12 resources',
 			'Clients &amp; outcomes',
-			'1 clients',
-			'Successes 3 · Failures 2',
+			'skills/list clients',
+			'successes 3',
+			'failures 2',
 			'ready',
 			'Snapshot skills',
 			'Snapshot resources',
@@ -324,16 +325,17 @@ describe('Skills dashboard', () => {
 		expect(html).toContain('Activations &amp; file reads');
 		expect(html).toContain('Discovery — skills/list');
 		expect(html).toContain('1m buckets, UTC');
-		expect((html.match(/border-dashed border-muted-foreground\/30/g) ?? []).length).toBe(2); // both tracks
-		expect(html).toContain('max 6 / bucket'); // 2 SKILL.md + 1 get + 1 supporting + 2 failures
-		expect(html).toContain('max 300 / bucket'); // discovery scale is independent
+		expect((html.match(/class="fill-muted"/g) ?? []).length).toBe(2); // uncovered bucket shaded on both tracks
+		expect(html).toContain('no data before 00:01');
+		expect(html).toContain('Activations &amp; file reads · max 6'); // 2 SKILL.md + 1 get + 1 supporting + 2 failures
+		expect(html).toContain('Discovery — skills/list · max 300'); // discovery scale is independent
 		expect(html).toContain('00:01–00:02 UTC');
-		expect(html).toContain('00:02 now');
-		expect(html).toContain('Window total (1h)');
+		expect(html).toContain('>now<');
+		expect(html).toContain('Last 1h: 3 activations');
+		expect(html).toContain('Hover for 1m bucket detail');
 		metrics.live.retention.truncated = false;
 		metrics.live.bucketMs = 15 * 60_000;
 		html = render(metrics);
-		expect(html).toContain('Full window');
 		expect(html).toContain('15m buckets, UTC');
 		expect(html).not.toContain('Truncated coverage');
 	});
