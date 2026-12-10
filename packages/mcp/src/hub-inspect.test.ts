@@ -1,5 +1,10 @@
-import { describe, expect, it } from 'vitest';
-import { HUB_REPO_DETAILS_TOOL_CONFIG } from './hub-inspect.js';
+import { describe, expect, it, vi } from 'vitest';
+import { spaceInfo } from '@huggingface/hub';
+import { HUB_REPO_DETAILS_TOOL_CONFIG, HubInspectTool } from './hub-inspect.js';
+
+vi.mock('@huggingface/hub', () => ({
+	spaceInfo: vi.fn(),
+}));
 
 describe('HUB_REPO_DETAILS_TOOL_CONFIG', () => {
 	it('defaults to overview and accepts dataset viewer operations', () => {
@@ -25,5 +30,31 @@ describe('HUB_REPO_DETAILS_TOOL_CONFIG', () => {
 				operations: ['readme'],
 			})
 		).toThrow();
+	});
+
+	it('passes accessToken and formats runtime for private Spaces', async () => {
+		vi.mocked(spaceInfo).mockResolvedValueOnce({
+			id: '65f000000000000000000001',
+			name: 'org/private-site',
+			private: true,
+			sdk: 'static',
+			likes: 0,
+			updatedAt: new Date('2026-12-10T12:00:00Z'),
+			subdomain: 'org-private-site',
+			runtime: { stage: 'RUNNING', hardware: { current: 'cpu-basic', requested: 'cpu-basic' } },
+		} as unknown as Awaited<ReturnType<typeof spaceInfo>>);
+
+		const result = await new HubInspectTool('hf_test_token').inspect({
+			repo_ids: ['org/private-site'],
+			repo_type: 'space',
+		});
+
+		expect(spaceInfo).toHaveBeenCalledWith(
+			expect.objectContaining({ name: 'org/private-site', accessToken: 'hf_test_token' })
+		);
+		expect(result.formatted).toContain('- **Visibility:** Private');
+		expect(result.formatted).toContain('- **Runtime Stage:** RUNNING');
+		expect(result.formatted).toContain('- **Hardware:** cpu-basic');
+		expect(result.formatted).toContain('- **App URL:** https://org-private-site.hf.space');
 	});
 });
