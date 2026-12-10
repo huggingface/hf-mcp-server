@@ -4,6 +4,7 @@ const mocks = vi.hoisted(() => ({
 	connect: vi.fn(),
 	request: vi.fn(),
 	close: vi.fn(),
+	sseTransport: vi.fn(),
 }));
 
 vi.mock('@modelcontextprotocol/client', () => ({
@@ -13,6 +14,11 @@ vi.mock('@modelcontextprotocol/client', () => ({
 		close = mocks.close;
 	},
 	StreamableHTTPClientTransport: class {},
+	SSEClientTransport: class {
+		constructor(url: URL, opts?: unknown) {
+			mocks.sseTransport(url.toString(), opts);
+		}
+	},
 	Protocol: class {},
 }));
 
@@ -40,6 +46,8 @@ describe('callGradioToolWithHeaders progress handling', () => {
 	beforeEach(() => {
 		vi.clearAllMocks();
 		delete process.env.GRADIO_SKIP_INITIALIZE;
+		mocks.connect.mockResolvedValue(undefined);
+		mocks.close.mockResolvedValue(undefined);
 		mocks.request.mockResolvedValue({ content: [], isError: false });
 	});
 
@@ -70,5 +78,19 @@ describe('callGradioToolWithHeaders progress handling', () => {
 		await Promise.resolve();
 		expect(onProgress).toHaveBeenCalledWith(progress);
 		expect(mocks.close).toHaveBeenCalledOnce();
+	});
+
+	it('falls back to /gradio_api/mcp/sse when Streamable HTTP returns 404', async () => {
+		mocks.connect
+			.mockRejectedValueOnce(Object.assign(new Error('HTTP 404: Not Found'), { statusCode: 404 }))
+			.mockResolvedValueOnce(undefined);
+
+		await callGradioToolWithHeaders('https://legacy.hf.space/gradio_api/mcp/', 'predict', {}, 'hf_tok');
+
+		expect(mocks.sseTransport).toHaveBeenCalledWith(
+			'https://legacy.hf.space/gradio_api/mcp/sse',
+			expect.objectContaining({ requestInit: { headers: { 'X-HF-Authorization': 'Bearer hf_tok' } } })
+		);
+		expect(mocks.request).toHaveBeenCalledOnce();
 	});
 });

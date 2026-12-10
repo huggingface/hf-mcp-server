@@ -117,6 +117,20 @@ function spaceHttpError(error: unknown): unknown {
 	return error instanceof SpaceHttpError ? ptcHttpError(error.status, 'Space MCP endpoint') : error;
 }
 
+function invokeEndpointStatus(error: unknown): number | undefined {
+	if (error instanceof SpaceHttpError) return error.status;
+	if (error && typeof error === 'object') {
+		const record = error as { statusCode?: unknown; status?: unknown; code?: unknown };
+		const status = record.statusCode ?? record.status ?? record.code;
+		if (typeof status === 'number' && status >= 400 && status <= 599) return status;
+	}
+	if (error instanceof Error) {
+		const match = /\b(?:HTTP|status)\s+(40[45])\b/i.exec(error.message);
+		if (match) return Number(match[1]);
+	}
+	return undefined;
+}
+
 async function loadSpaceTools(info: SpaceInfo, ctx: PtcContext): Promise<Tool[]> {
 	if (!info.subdomain) {
 		throw new PtcError('UNSUPPORTED', 'this Space has no app endpoint (no subdomain); it cannot be called as a tool.');
@@ -741,6 +755,15 @@ async function spaceInvoke(input: z.output<typeof invokeInput>, ctx: PtcContext)
 				'UPSTREAM_UNAVAILABLE',
 				`the Space call timed out (no response, or over the ${String(INVOKE_DEADLINE_MS / 60_000)}-minute limit); it may still have run.`,
 				true
+			);
+		}
+		// Tool existence was already verified against loadSpaceTools; a 404/405 from the Space's
+		// MCP endpoint means transport incompatibility, not a missing tool.
+		const endpointStatus = invokeEndpointStatus(error);
+		if (endpointStatus === 404 || endpointStatus === 405) {
+			throw new PtcError(
+				'UNSUPPORTED',
+				`Space ${info.item.id} tool ${truncate(tool.name, 120)}: MCP endpoint returned HTTP ${String(endpointStatus)} (this Space may not expose a compatible MCP invocation endpoint).`
 			);
 		}
 		// Name the Space and tool: the generic fallback would name hf_space_invoke itself.
