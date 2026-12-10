@@ -26,8 +26,11 @@ const DEFAULT_FLAVOR = 'cpu-basic';
 const DEFAULT_TIMEOUT = '1h';
 const DEFAULT_EXEC_TIMEOUT = 30;
 const MAX_FOREGROUND_EXEC_TIMEOUT = 55;
-const CREATE_HEALTH_TIMEOUT_MS = 10_000;
+const CREATE_HEALTH_TIMEOUT_MS = 25_000;
 const CREATE_HEALTH_POLL_MS = 500;
+const TRANSIENT_503_RETRY_BUDGET_MS = 15_000;
+const TRANSIENT_503_INITIAL_DELAY_MS = 500;
+const TRANSIENT_503_MAX_DELAY_MS = 2_000;
 const FOREGROUND_EXEC_HTTP_GRACE_SECONDS = 5;
 const EXEC_PROGRESS_MIN_INTERVAL_MS = 2_000;
 const VOLUME_FORMAT = 'hf://[models|datasets|spaces|buckets]/OWNER/NAME[/PATH]:/MOUNT_PATH[:ro|:rw]';
@@ -565,24 +568,43 @@ class HttpSandboxRpcClient implements SandboxRpcClient {
 			headers?: Record<string, string>;
 			timeoutSeconds?: number;
 			allowStatuses?: number[];
+			retryOn503?: boolean;
 		} = {}
 	): Promise<Response> {
-		const requestInit: RequestInit = {
-			method: options.method ?? 'GET',
-			headers: {
-				Authorization: `Bearer ${conn.hfToken}`,
-				'X-Sandbox-Token': conn.sandboxToken,
-				...options.headers,
-			},
-			...(options.body ? { body: options.body } : {}),
-			...(conn.signal ? { signal: conn.signal } : {}),
-		};
-		const { response } = await fetchWithProfile(`${conn.url}${path}`, NETWORK_FETCH_PROFILES.externalHttps(), {
-			timeoutMs: (options.timeoutSeconds ?? 30) * 1000,
-			requestInit,
-		});
+		const requestTimeoutMs = (options.timeoutSeconds ?? 30) * 1000;
+		const retryBudgetMs =
+			options.retryOn503 === false ? 0 : Math.min(TRANSIENT_503_RETRY_BUDGET_MS, Math.max(0, requestTimeoutMs - 1_000));
+		const retryDeadline = retryBudgetMs > 0 ? Date.now() + retryBudgetMs : 0;
+		let delayMs = TRANSIENT_503_INITIAL_DELAY_MS;
 
-		if (!response.ok && !options.allowStatuses?.includes(response.status)) {
+		while (true) {
+			const requestInit: RequestInit = {
+				method: options.method ?? 'GET',
+				headers: {
+					Authorization: `Bearer ${conn.hfToken}`,
+					'X-Sandbox-Token': conn.sandboxToken,
+					...options.headers,
+				},
+				...(options.body ? { body: options.body } : {}),
+				...(conn.signal ? { signal: conn.signal } : {}),
+			};
+			const { response } = await fetchWithProfile(`${conn.url}${path}`, NETWORK_FETCH_PROFILES.externalHttps(), {
+				timeoutMs: requestTimeoutMs,
+				requestInit,
+			});
+
+			if (response.ok || options.allowStatuses?.includes(response.status)) {
+				return response;
+			}
+
+			const remainingRetryMs = retryDeadline > 0 ? retryDeadline - Date.now() : 0;
+			if (response.status === 503 && remainingRetryMs > 0 && !conn.signal?.aborted) {
+				await response.body?.cancel().catch(() => {});
+				await sleep(Math.min(delayMs, remainingRetryMs), conn.signal);
+				delayMs = Math.min(delayMs + TRANSIENT_503_INITIAL_DELAY_MS, TRANSIENT_503_MAX_DELAY_MS);
+				continue;
+			}
+
 			const responseText = await response.text();
 			let payload: unknown = responseText;
 			try {
@@ -592,8 +614,6 @@ class HttpSandboxRpcClient implements SandboxRpcClient {
 			}
 			throw new Error(`Sandbox RPC ${path} failed with ${String(response.status)}: ${JSON.stringify(payload)}`);
 		}
-
-		return response;
 	}
 
 	private async requestJson(
@@ -622,7 +642,9 @@ class HttpSandboxRpcClient implements SandboxRpcClient {
 	}
 
 	async health(conn: SandboxConnection, options?: SandboxHealthOptions): Promise<unknown> {
-		return normalizeSandboxHealth(await this.requestJson(conn, '/health', { timeoutSeconds: options?.timeoutSeconds }));
+		return normalizeSandboxHealth(
+			await this.requestJson(conn, '/health', { timeoutSeconds: options?.timeoutSeconds, retryOn503: false })
+		);
 	}
 
 	async exec(
@@ -1000,8 +1022,28 @@ function normalizeSandboxVolumes(params: SandboxParams): JobVolume[] | undefined
 	return parsed;
 }
 
-function sleep(ms: number): Promise<void> {
-	return new Promise((resolve) => setTimeout(resolve, ms));
+function sleep(ms: number, signal?: AbortSignal): Promise<void> {
+	if (!signal) {
+		return new Promise((resolve) => setTimeout(resolve, ms));
+	}
+	if (signal.aborted) {
+		return Promise.reject(
+			signal.reason instanceof Error ? signal.reason : Object.assign(new Error('Aborted'), { name: 'AbortError' })
+		);
+	}
+	return new Promise((resolve, reject) => {
+		const onAbort = () => {
+			clearTimeout(timer);
+			reject(
+				signal.reason instanceof Error ? signal.reason : Object.assign(new Error('Aborted'), { name: 'AbortError' })
+			);
+		};
+		const timer = setTimeout(() => {
+			signal.removeEventListener('abort', onAbort);
+			resolve();
+		}, ms);
+		signal.addEventListener('abort', onAbort, { once: true });
+	});
 }
 
 function parseStoredSandboxVolumes(job: JobInfo): JobVolume[] {
@@ -1156,7 +1198,7 @@ export class HfSandboxTool extends SandboxToolBase {
 				? {}
 				: {
 						message:
-							'Sandbox was created, but health did not become ready within 10 seconds; it may still be starting.',
+							'Sandbox was created, but health did not become ready within 25 seconds; it may still be starting.',
 					}),
 		};
 	}
