@@ -3,6 +3,7 @@ import fs from 'node:fs/promises';
 import path from 'node:path';
 import { isDeepStrictEqual } from 'node:util';
 import { parseDocument } from 'yaml';
+import type { CapabilityRequirement } from '@llmindset/hf-mcp';
 import { DIRECTORY_MIME, mimeFor } from './skill-uri.js';
 import type {
 	ReadableSkillFile,
@@ -11,6 +12,8 @@ import type {
 	SkillEntry,
 	SkillFrontmatter,
 	SkillManifestResource,
+	SkillMcpFilter,
+	SkillProfile,
 } from './skill-types.js';
 
 const MANIFEST_FILE = 'skills.json';
@@ -25,6 +28,17 @@ const MAX_SKILL_RESOURCES = 512;
 const MAX_SKILL_BYTES = 16 * 1024 * 1024;
 const MAX_RESOURCE_BYTES = 25 * 1024 * 1024;
 const MAX_SNAPSHOT_BYTES = 128 * 1024 * 1024;
+const MCP_FILTER_KEYS: ReadonlySet<string> = new Set(['profiles', 'requiresCapabilities', 'requiresTools']);
+const SKILL_PROFILES: ReadonlySet<string> = new Set<SkillProfile>(['legacy', 'ptc']);
+const CAPABILITY_REQUIREMENTS: ReadonlySet<string> = new Set<CapabilityRequirement>([
+	'anonymous',
+	'authenticated',
+	'verified',
+	'canCreateRepos',
+	'canWriteFiles',
+	'canReadJobs',
+	'canManageJobsAndSandboxes',
+]);
 
 interface RawManifest {
 	skills?: unknown;
@@ -34,6 +48,7 @@ interface RawEntry {
 	uri?: unknown;
 	frontmatter?: unknown;
 	resources?: unknown;
+	mcp?: unknown;
 }
 
 interface RawResource {
@@ -208,6 +223,49 @@ function validateFrontmatter(value: unknown, skillName: string, uri: string): Sk
 	return value as SkillFrontmatter;
 }
 
+function parseUniqueStrings(value: unknown, field: string, uri: string, isValid: (item: string) => boolean): string[] {
+	if (!Array.isArray(value)) throw new Error(`${uri} mcp.${field} must be an array`);
+	const seen = new Set<string>();
+	for (const item of value) {
+		if (typeof item !== 'string' || !isValid(item)) {
+			throw new Error(`${uri} mcp.${field} contains an invalid value: ${JSON.stringify(item)}`);
+		}
+		if (seen.has(item)) throw new Error(`${uri} mcp.${field} contains a duplicate value: ${item}`);
+		seen.add(item);
+	}
+	return [...seen];
+}
+
+/** Validates curated-snapshot visibility metadata; unknown keys or values are rejected. */
+function parseMcpFilter(value: unknown, uri: string): SkillMcpFilter {
+	if (!isPlainObject(value)) throw new Error(`${uri} mcp must be an object`);
+	const unknownKey = Object.keys(value).find((key) => !MCP_FILTER_KEYS.has(key));
+	if (unknownKey !== undefined) throw new Error(`${uri} mcp has an unknown key: ${unknownKey}`);
+
+	const profiles = parseUniqueStrings(value.profiles, 'profiles', uri, (item) => SKILL_PROFILES.has(item));
+	if (profiles.length === 0) throw new Error(`${uri} mcp.profiles must not be empty`);
+	const requiresCapabilities =
+		value.requiresCapabilities === undefined
+			? []
+			: parseUniqueStrings(value.requiresCapabilities, 'requiresCapabilities', uri, (item) =>
+					CAPABILITY_REQUIREMENTS.has(item)
+				);
+	const requiresTools =
+		value.requiresTools === undefined
+			? []
+			: parseUniqueStrings(
+					value.requiresTools,
+					'requiresTools',
+					uri,
+					(item) => item.length > 0 && item.trim() === item
+				);
+	return {
+		profiles: profiles as SkillProfile[],
+		requiresCapabilities: requiresCapabilities as CapabilityRequirement[],
+		requiresTools,
+	};
+}
+
 function parseManifestResource(
 	raw: unknown,
 	rootDir: string
@@ -290,6 +348,7 @@ async function loadEntry(
 	const skillName = resolvedEntry.decodedParts.at(-2);
 	if (!skillName) throw new Error(`skill entry URI has no skill name: ${rawEntry.uri}`);
 	const frontmatter = validateFrontmatter(rawEntry.frontmatter, skillName, rawEntry.uri);
+	const mcp = rawEntry.mcp === undefined ? undefined : parseMcpFilter(rawEntry.mcp, rawEntry.uri);
 	const skillRootParts = resolvedEntry.decodedParts.slice(0, -1);
 	const skillPath = skillRootParts.join('/');
 
@@ -397,7 +456,7 @@ async function loadEntry(
 		directoryUris.set(directory, uri);
 		addDirectoryChildren(directoryChildren, rawEntry.uri, { uri, mimeType: DIRECTORY_MIME }, true);
 	}
-	return { uri: rawEntry.uri, frontmatter, resources: manifests, skillPath };
+	return { uri: rawEntry.uri, frontmatter, resources: manifests, skillPath, ...(mcp ? { mcp } : {}) };
 }
 
 export async function loadSkills(rootDir: string, loadedAt = Date.now()): Promise<SkillCatalog> {
@@ -429,6 +488,26 @@ export async function loadSkills(rootDir: string, loadedAt = Date.now()): Promis
 		entriesByUri.set(entry.uri, entry);
 	}
 
+	const hasMcpFilters = entries.some((entry) => entry.mcp !== undefined);
+	if (hasMcpFilters) {
+		const entriesByPath = new Map<string, SkillEntry>();
+		for (const entry of entries) {
+			const duplicate = entriesByPath.get(entry.skillPath);
+			if (duplicate) {
+				throw new Error(`curated skill snapshot has overlapping skill roots: ${duplicate.uri} and ${entry.uri}`);
+			}
+			entriesByPath.set(entry.skillPath, entry);
+		}
+		for (const entry of entries) {
+			for (let slash = entry.skillPath.indexOf('/'); slash !== -1; slash = entry.skillPath.indexOf('/', slash + 1)) {
+				const ancestor = entriesByPath.get(entry.skillPath.slice(0, slash));
+				if (ancestor) {
+					throw new Error(`curated skill snapshot has overlapping skill roots: ${ancestor.uri} and ${entry.uri}`);
+				}
+			}
+		}
+	}
+
 	const directories = new Map<string, SkillDirChild[]>();
 	for (const [uri, children] of directoryChildren) {
 		directories.set(
@@ -439,5 +518,13 @@ export async function loadSkills(rootDir: string, loadedAt = Date.now()): Promis
 		);
 	}
 
-	return { manifestPath, loadedAt, entries, entriesByUri, resourcesByUri, directories };
+	return {
+		manifestPath,
+		loadedAt,
+		entries,
+		entriesByUri,
+		resourcesByUri,
+		directories,
+		hasMcpFilters,
+	};
 }

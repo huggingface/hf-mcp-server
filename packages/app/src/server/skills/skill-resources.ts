@@ -31,20 +31,37 @@ interface RegisterSkillResourcesOptions {
 	 * is only sent beside the cache fields (2026-era protocol).
 	 */
 	tagSalt?: string;
+	/**
+	 * Defaults to `public` for unfiltered snapshots and `private` for curated ones:
+	 * callers with different tokens or bouquets receive different skill subsets, so a
+	 * shared cache must not serve one caller's subset to another.
+	 */
+	cacheScope?: SkillCacheScope;
+}
+
+type SkillCacheScope = 'public' | 'private';
+
+function skillCacheScope(catalog: SkillCatalog): SkillCacheScope {
+	return catalog.hasMcpFilters ? 'private' : 'public';
 }
 
 function isCacheAwareProtocol(protocolVersion: string | undefined): boolean {
 	return protocolVersion !== undefined && protocolVersion >= '2026-07-28';
 }
 
-function registerReadable(server: McpServer, file: ReadableSkillFile, ttlMs: number): void {
+function registerReadable(
+	server: McpServer,
+	file: ReadableSkillFile,
+	ttlMs: number,
+	cacheScope: SkillCacheScope
+): void {
 	server.registerResource(
 		file.name,
 		file.uri,
 		{
 			...(file.description ? { description: file.description } : {}),
 			mimeType: file.mimeType,
-			cacheHint: { ttlMs, cacheScope: 'public' },
+			cacheHint: { ttlMs, cacheScope },
 		},
 		async () => ({ contents: [readSkillFile(file)] })
 	);
@@ -55,14 +72,15 @@ export function registerSkillResources(
 	catalog: SkillCatalog,
 	options: RegisterSkillResourcesOptions
 ): void {
+	const cacheScope = options.cacheScope ?? skillCacheScope(catalog);
 	const cacheFields: Required<Pick<CacheHint, 'ttlMs' | 'cacheScope'>> | Record<string, never> = isCacheAwareProtocol(
 		options.protocolVersion
 	)
-		? { ttlMs: options.ttlMs, cacheScope: 'public' }
+		? { ttlMs: options.ttlMs, cacheScope }
 		: {};
 
 	for (const file of catalog.resourcesByUri.values()) {
-		registerReadable(server, file, options.ttlMs);
+		registerReadable(server, file, options.ttlMs, cacheScope);
 	}
 
 	server.server.setRequestHandler(

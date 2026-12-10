@@ -57,11 +57,7 @@ import { normalizeDynamicSpaceOperation, withDynamicSpaceOutcome } from './utils
 import { logToolQuery, logGradioEvent, type QueryLoggerOptions } from './utils/query-logger.js';
 import type { AppSettings } from '../shared/settings.js';
 import { extractAuthBouquetAndMix } from './utils/auth-utils.js';
-import {
-	ToolSelectionMode,
-	ToolSelectionStrategy,
-	type ToolSelectionContext,
-} from './utils/tool-selection-strategy.js';
+import { ToolSelectionStrategy, type ToolSelectionContext } from './utils/tool-selection-strategy.js';
 import { registerCapabilities } from './utils/capability-utils.js';
 import {
 	EVENTS_LIST_METHOD,
@@ -74,6 +70,8 @@ import { applyResultPostProcessing, type GradioToolCallOptions } from './utils/g
 import { registerSkillResources } from './skills/skill-resources.js';
 import { isClientDenied } from '../shared/client-denylist.js';
 import { getSkillCatalog, getSkillCatalogRemainingTtlMs } from './skills/skill-catalog-cache.js';
+import { filterSkillCatalog, type SkillFilterContext } from './skills/skill-filter.js';
+import type { SkillCatalog } from './skills/skill-types.js';
 import { SERVER_VERSION } from './server-build-info.js';
 import { parseDisabledTools } from './utils/disabled-tools.js';
 import { createProgressRelay } from './utils/progress-relay.js';
@@ -311,11 +309,28 @@ export const createServerFactory = (sharedApiClient: McpApiClient): ServerFactor
 		// namespace when a bucket snapshot refreshes.
 		const isEventsRequest =
 			headers?.['mcp-method'] === EVENTS_LIST_METHOD || headers?.['mcp-method'] === EVENTS_POLL_METHOD;
-		const skillCatalog = headers === null || ptcProfile || isEventsRequest ? null : await getSkillCatalog();
+		const rawSkillCatalog = headers === null || isEventsRequest ? null : await getSkillCatalog();
 		// Some clients (e.g. cursor-vscode) flood the resource surface; deny them the
 		// Skills resources entirely — not registered and not advertised.
 		const clientDenied = isClientDenied(sessionInfo?.clientInfo?.name, headers?.['user-agent']);
-		const hasSkills = !!skillCatalog?.entries.length && !clientDenied;
+		// The skills visible to this caller: curated snapshots are filtered by profile,
+		// capabilities and the tools registered for this request (see skill-filter.ts).
+		const selectSkillCatalog = (context: SkillFilterContext): SkillCatalog | null => {
+			if (!rawSkillCatalog || clientDenied) return null;
+			const catalog = filterSkillCatalog(rawSkillCatalog, context);
+			return catalog?.entries.length ? catalog : null;
+		};
+		const registerSelectedSkills = (catalog: SkillCatalog | null): void => {
+			// Discovery-only servers answer nothing but server/discover; capabilities are advertised separately.
+			if (!rawSkillCatalog || !catalog || sessionInfo?.discoveryOnly) return;
+			registerSkillResources(server, catalog, {
+				protocolVersion: sessionInfo?.protocolVersion,
+				ttlMs: getSkillCatalogRemainingTtlMs(rawSkillCatalog),
+				// Skill tags depend only on the snapshot and the caller's visible subset,
+				// so they are cheap for every caller (unlike the tools tag, which needs eligibility).
+				...(definitionTagsEnabled() ? { tagSalt: definitionTagsSalt() } : {}),
+			});
+		};
 
 		// Resolve capabilities once (reusing transport-resolved capabilities when available).
 		const capabilities = sessionInfo?.capabilities ?? resolveAuthCapabilities(hfToken, userDetails);
@@ -387,7 +402,13 @@ export const createServerFactory = (sharedApiClient: McpApiClient): ServerFactor
 			if (hasPtcEvents && hfToken) {
 				registerJobEvents(server, { hfToken, username });
 			}
-			registerCapabilities(server, { hasSkills: false, hasEvents: hasPtcEvents });
+			const ptcSkillCatalog = selectSkillCatalog({
+				profile: 'ptc',
+				capabilities: toolSelection.capabilities,
+				enabledTools: new Set(enabledToolIds),
+			});
+			registerSelectedSkills(ptcSkillCatalog);
+			registerCapabilities(server, { hasSkills: ptcSkillCatalog !== null, hasEvents: hasPtcEvents });
 			finalizeDefinitionTags();
 			return {
 				server,
@@ -397,10 +418,29 @@ export const createServerFactory = (sharedApiClient: McpApiClient): ServerFactor
 			};
 		}
 
-		const hasJobsTool =
-			sessionInfo?.discoveryOnly && toolSelection.mode !== ToolSelectionMode.BOUQUET_OVERRIDE
-				? toolSelection.capabilities.canManageJobsAndSandboxes && !disabledTools.has(HF_JOBS_TOOL_CONFIG.name)
-				: shouldRegisterSelectedTool(HF_JOBS_TOOL_CONFIG.name);
+		// Discovery-only requests pass BOUQUET_FALLBACK to keep server construction minimal;
+		// compute the full local selection (including configured proxy tools, mix, and tool
+		// dependencies, without remote settings fetches) so advertised capabilities match tools/list and skills/list.
+		const discoverySelection = sessionInfo?.discoveryOnly
+			? await toolSelectionStrategy.selectTools({
+					headers,
+					skipRemoteSettings: true,
+					hfToken,
+					userDetails,
+					capabilities,
+				})
+			: toolSelection;
+		const enabledLegacyTools = new Set(discoverySelection.enabledToolIds.filter((id) => !disabledTools.has(id)));
+		if (shouldRegisterFixedTool(HF_WHOAMI_TOOL_ID)) enabledLegacyTools.add(HF_WHOAMI_TOOL_ID);
+
+		const skillCatalog = selectSkillCatalog({
+			profile: 'legacy',
+			capabilities: toolSelection.capabilities,
+			enabledTools: enabledLegacyTools,
+		});
+		const hasSkills = skillCatalog !== null;
+
+		const hasJobsTool = enabledLegacyTools.has(HF_JOBS_TOOL_CONFIG.name);
 		const hasEvents = canOfferEvents && hasJobsTool;
 		if (hasEvents && hfToken) {
 			registerJobEvents(server, { hfToken, username });
@@ -971,15 +1011,7 @@ export const createServerFactory = (sharedApiClient: McpApiClient): ServerFactor
 		}
 
 		// Register SEP-2640 discovery methods and verified in-memory skill resources.
-		if (skillCatalog && hasSkills) {
-			registerSkillResources(server, skillCatalog, {
-				protocolVersion: sessionInfo?.protocolVersion,
-				ttlMs: getSkillCatalogRemainingTtlMs(skillCatalog),
-				// The catalog is public and immutable per snapshot, so its tag is cheap
-				// for every caller (unlike the tools tag, which needs eligibility).
-				...(definitionTagsEnabled() ? { tagSalt: definitionTagsSalt() } : {}),
-			});
-		}
+		registerSelectedSkills(skillCatalog);
 
 		logger.info(
 			{

@@ -43,8 +43,10 @@ import {
 } from '../sessions/session-registry.js';
 import { disabledToolCallName, disabledToolMessage } from '../utils/disabled-tools.js';
 import { isClientDenied } from '../../shared/client-denylist.js';
-import { getSkillCatalog } from '../skills/skill-catalog-cache.js';
+import { getSkillCatalog, peekSkillCatalog } from '../skills/skill-catalog-cache.js';
+import { resolveCatalogSkillForUri } from '../skills/skill-filter.js';
 import { listSkillResources, readSkillResource, readSkillDirectory } from '../skills/skill-resource-data.js';
+import type { SkillProfile } from '../skills/skill-types.js';
 import {
 	RESOURCES_DIRECTORY_READ_METHOD,
 	ResourcesDirectoryReadParamsSchema,
@@ -144,6 +146,7 @@ interface SkillEventContext {
 	protocolVersion?: string;
 	userHash?: string;
 	isAuthenticated: boolean;
+	profile?: SkillProfile;
 	clientInfo?: { name: string; version: string };
 }
 
@@ -623,12 +626,16 @@ export class StatelessHttpTransport extends BaseTransport {
 		const classified = classifySkillRequest(requestBody);
 		if (!classified) return;
 
+		const skillPath = resolveCatalogSkillForUri(peekSkillCatalog(), classified.targetUri)?.skillPath;
 		skillsLiveMetrics.record({
 			method: classified.methodName,
 			success,
 			skillDocument: isSkillDocumentUri(classified.targetUri),
 			clientName: context.clientInfo?.name,
 			clientVersion: context.clientInfo?.version,
+			profile: context.profile,
+			isAuthenticated: context.isAuthenticated,
+			skillPath,
 		});
 
 		const options: SkillEventLoggerOptions = {
@@ -802,7 +809,8 @@ export class StatelessHttpTransport extends BaseTransport {
 		if (isClientDenied(clientInfo?.name, req.headers['user-agent'])) return false;
 
 		const catalog = await getSkillCatalog();
-		if (!catalog?.entries.length) return false;
+		// Curated catalogs carry per-caller visibility filters; let the full server filter them.
+		if (!catalog?.entries.length || catalog.hasMcpFilters) return false;
 
 		const id = extractJsonRpcId(req.body);
 
@@ -1101,6 +1109,7 @@ export class StatelessHttpTransport extends BaseTransport {
 			res.status(400).json(JsonRpcErrors.invalidRequest(extractJsonRpcId(req.body), (error as Error).message));
 			return;
 		}
+		const skillsProfile: SkillProfile = isPtcProfile(headers) ? 'ptc' : 'legacy';
 
 		const requestBody = req.body as JsonRpcRequestBody | undefined;
 		const trackingName = this.extractMethodForTracking(requestBody);
@@ -1131,6 +1140,7 @@ export class StatelessHttpTransport extends BaseTransport {
 				protocolEra: 'modern',
 				protocolVersion,
 				isAuthenticated: false,
+				profile: skillsProfile,
 				clientInfo,
 			});
 			this.recordMcpEvent(
@@ -1317,6 +1327,7 @@ export class StatelessHttpTransport extends BaseTransport {
 					protocolVersion,
 					userHash,
 					isAuthenticated: authResult.userIdentified,
+					profile: skillsProfile,
 					clientInfo,
 				},
 				responseSummary.responseItemCount
@@ -1375,6 +1386,7 @@ export class StatelessHttpTransport extends BaseTransport {
 				protocolVersion,
 				userHash,
 				isAuthenticated: authResult.userIdentified,
+				profile: skillsProfile,
 				clientInfo,
 			});
 			this.recordMcpEvent(
@@ -1419,6 +1431,7 @@ export class StatelessHttpTransport extends BaseTransport {
 			res.status(400).json(JsonRpcErrors.invalidRequest(extractJsonRpcId(req.body), (error as Error).message));
 			return;
 		}
+		const skillsProfile: SkillProfile = isPtcProfile(headers) ? 'ptc' : 'legacy';
 
 		// Extract IP address for tracking
 		const ipAddress = this.extractIpAddress(req.headers, req.ip);
@@ -1445,6 +1458,7 @@ export class StatelessHttpTransport extends BaseTransport {
 				protocolEra: 'legacy',
 				protocolVersion: rejectedProtocolVersion,
 				isAuthenticated: false,
+				profile: skillsProfile,
 				clientInfo: this.extractClientInfoFromRequest(requestBody),
 			});
 			const statusCode = authResult.statusCode || 401;
@@ -1668,6 +1682,7 @@ export class StatelessHttpTransport extends BaseTransport {
 						protocolVersion,
 						userHash,
 						isAuthenticated: authResult.userIdentified,
+						profile: skillsProfile,
 						clientInfo: protocolClientInfo,
 					});
 					res.status(404).json(JsonRpcErrors.sessionNotFound(sessionId, extractJsonRpcId(req.body)));
@@ -1682,6 +1697,7 @@ export class StatelessHttpTransport extends BaseTransport {
 					protocolVersion,
 					userHash,
 					isAuthenticated: authResult.userIdentified,
+					profile: skillsProfile,
 					clientInfo: protocolClientInfo,
 				});
 				res.status(400).json(JsonRpcErrors.invalidRequest(extractJsonRpcId(req.body), 'Session ID required'));
@@ -1703,6 +1719,7 @@ export class StatelessHttpTransport extends BaseTransport {
 				protocolVersion,
 				userHash,
 				isAuthenticated: analyticsSession?.isAuthenticated ?? authResult.userIdentified,
+				profile: skillsProfile,
 				clientInfo: clientInfo ?? protocolClientInfo,
 			});
 			res.status(202).json({ jsonrpc: '2.0', result: null });
@@ -1756,6 +1773,7 @@ export class StatelessHttpTransport extends BaseTransport {
 					protocolVersion,
 					userHash,
 					isAuthenticated: analyticsSession?.isAuthenticated ?? isAuthenticated,
+					profile: skillsProfile,
 					clientInfo,
 				})
 			) {
@@ -1861,6 +1879,7 @@ export class StatelessHttpTransport extends BaseTransport {
 					protocolVersion,
 					userHash,
 					isAuthenticated: analyticsSession?.isAuthenticated ?? isAuthenticated,
+					profile: skillsProfile,
 					clientInfo,
 				},
 				responseSummary.responseItemCount
@@ -1920,6 +1939,7 @@ export class StatelessHttpTransport extends BaseTransport {
 				protocolVersion,
 				userHash,
 				isAuthenticated: analyticsSession?.isAuthenticated ?? authResult.userIdentified,
+				profile: skillsProfile,
 				clientInfo: clientInfo ?? protocolClientInfo,
 			});
 			this.recordMcpEvent(

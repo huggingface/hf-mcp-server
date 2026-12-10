@@ -38,6 +38,8 @@ export enum ToolSelectionMode {
 export interface ToolSelectionContext {
 	headers: Record<string, string> | null;
 	userSettings?: AppSettings;
+	/** Resolve scope/bouquet/mix/proxy selection locally without remote settings or caller fallback overrides. */
+	skipRemoteSettings?: boolean;
 	hfToken?: string;
 	userDetails?: HfWhoamiResponse;
 	capabilities?: AuthCapabilities;
@@ -239,6 +241,9 @@ export class ToolSelectionStrategy {
 	 * features exist) from the external MCP settings API.
 	 */
 	private async getUserSettings(context: ToolSelectionContext): Promise<AppSettings | null> {
+		if (context.skipRemoteSettings) {
+			return null;
+		}
 		// Use provided request-local settings (e.g. direct tool call shortcut or tests)
 		if (context.userSettings) {
 			logger.debug('Using provided user settings');

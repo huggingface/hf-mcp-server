@@ -257,4 +257,38 @@ describe('registerSkillResources', () => {
 			expect(error).toMatchObject({ code: ProtocolErrorCode.InvalidParams });
 		}
 	});
+
+	it('marks curated (filtered) catalogs private on resources, skills/list and skills/get', async () => {
+		await buildAlphaSkill(root);
+		const manifestPath = path.join(root, 'skills.json');
+		const manifest = JSON.parse(await readFile(manifestPath, 'utf8')) as { skills: Record<string, unknown>[] };
+		manifest.skills[0]!.mcp = { profiles: ['legacy'] };
+		await writeFile(manifestPath, JSON.stringify(manifest));
+		const catalog = await loadSkills(root);
+		expect(catalog.hasMcpFilters).toBe(true);
+
+		const { server, calls, requestHandlers } = makeMockServer();
+		registerSkillResources(server, catalog, { protocolVersion: '2026-07-28', ttlMs: 10 });
+		expect(calls.map((call) => call.metadata.cacheHint)).toEqual(
+			calls.map(() => ({ ttlMs: 10, cacheScope: 'private' }))
+		);
+		const list = requestHandlers.get(SKILLS_LIST_METHOD)!({}) as { skills: Record<string, unknown>[] };
+		expect(list).toMatchObject({ ttlMs: 10, cacheScope: 'private' });
+		expect(Object.keys(list.skills[0]!).sort()).toEqual(['frontmatter', 'resources', 'uri']);
+		const get = requestHandlers.get(SKILLS_GET_METHOD)!({ uri: 'skill://alpha/SKILL.md' }) as {
+			skill: Record<string, unknown>;
+		};
+		expect(get).toMatchObject({ ttlMs: 10, cacheScope: 'private' });
+		expect(get.skill).not.toHaveProperty('mcp');
+		expect(get.skill).not.toHaveProperty('skillPath');
+	});
+
+	it('honours an explicit cache scope override', async () => {
+		await buildAlphaSkill(root);
+		const catalog = await loadSkills(root);
+		const { server, calls, requestHandlers } = makeMockServer();
+		registerSkillResources(server, catalog, { protocolVersion: '2026-07-28', ttlMs: 1, cacheScope: 'private' });
+		expect(calls[0]?.metadata.cacheHint).toEqual({ ttlMs: 1, cacheScope: 'private' });
+		expect(requestHandlers.get(SKILLS_LIST_METHOD)!({})).toMatchObject({ cacheScope: 'private' });
+	});
 });

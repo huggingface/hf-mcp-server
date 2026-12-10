@@ -87,7 +87,8 @@ const listTags = new WeakMap<SkillCatalog, Map<string, string>>();
  * Definition tag for `skills/list`: the complete catalog (protocol-facing entries,
  * ordered by URI), not the page in hand, so every page carries the same tag. Skill
  * files are not covered; they carry their own content digests. Memoized per
- * immutable catalog snapshot and salt.
+ * immutable catalog snapshot and salt. Per-caller filtered views are themselves
+ * memoized per snapshot and subset (see `filterSkillCatalog`), so they hit this memo.
  */
 export function skillsListTag(catalog: SkillCatalog, salt = ''): string {
 	let bySalt = listTags.get(catalog);
