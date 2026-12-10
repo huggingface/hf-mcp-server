@@ -2,8 +2,8 @@ import { z } from 'zod';
 import type { ToolResult } from './types/tool-result.js';
 import { ModelDetailTool } from './model-detail.js';
 import { DatasetDetailTool } from './dataset-detail.js';
-import { spaceInfo } from '@huggingface/hub';
-import { formatDate } from './utilities.js';
+import { spaceInfo, type SpaceRuntime } from '@huggingface/hub';
+import { escapeMarkdown, formatDate } from './utilities.js';
 import { DatasetViewerInspector } from './dataset-viewer-inspect.js';
 
 const HUB_INSPECT_OPERATIONS = ['overview', 'dataset_structure', 'dataset_preview'] as const;
@@ -63,12 +63,14 @@ export class HubInspectTool {
 	private readonly modelDetail: ModelDetailTool;
 	private readonly datasetDetail: DatasetDetailTool;
 	private readonly datasetViewer: DatasetViewerInspector;
+	private readonly accessToken?: string;
 	private readonly hubUrl?: string;
 
 	constructor(hfToken?: string, hubUrl?: string) {
 		this.modelDetail = new ModelDetailTool(hfToken, hubUrl);
 		this.datasetDetail = new DatasetDetailTool(hfToken, hubUrl);
 		this.datasetViewer = new DatasetViewerInspector(hfToken, { hubUrl });
+		this.accessToken = hfToken;
 		this.hubUrl = hubUrl;
 	}
 
@@ -182,6 +184,7 @@ export class HubInspectTool {
 		const info = await spaceInfo<(typeof additionalFields)[number]>({
 			name: spaceId,
 			additionalFields: Array.from(additionalFields),
+			...(this.accessToken && { accessToken: this.accessToken }),
 			...(this.hubUrl && { hubUrl: this.hubUrl }),
 		});
 
@@ -192,13 +195,27 @@ export class HubInspectTool {
 		interface SpaceExtra {
 			author?: string;
 			tags?: readonly string[] | string[];
-			runtime?: unknown;
+			runtime?: SpaceRuntime;
 			subdomain?: string;
 			sha?: string;
 		}
 		const extra = info as Partial<SpaceExtra>;
 		if (extra.author) lines.push(`- **Author:** ${extra.author}`);
+		if (info.private) lines.push('- **Visibility:** Private');
 		if (info.sdk) lines.push(`- **SDK:** ${info.sdk}`);
+		const runtime = extra.runtime;
+		if (runtime?.stage) lines.push(`- **Runtime Stage:** ${runtime.stage}`);
+		const currentHw = runtime?.hardware?.current;
+		const requestedHw = runtime?.hardware?.requested;
+		if (currentHw || requestedHw) {
+			const hwLabel =
+				currentHw && requestedHw && currentHw !== requestedHw
+					? `${currentHw} (requested: ${requestedHw})`
+					: (currentHw ?? requestedHw);
+			if (hwLabel) lines.push(`- **Hardware:** ${hwLabel}`);
+		}
+		if (runtime?.errorMessage) lines.push(`- **Runtime Error:** ${escapeMarkdown(runtime.errorMessage)}`);
+		if (extra.subdomain) lines.push(`- **App URL:** https://${extra.subdomain}.hf.space`);
 		lines.push(`- **Likes:** ${info.likes}`);
 		lines.push(`- **Updated:** ${formatDate(info.updatedAt)}`);
 		const tags = Array.isArray(extra.tags) ? extra.tags : undefined;
