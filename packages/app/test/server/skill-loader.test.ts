@@ -3,7 +3,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { mkdir, mkdtemp, readFile, rm, symlink, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import path from 'node:path';
-import { readSkillDirectory } from '../../src/server/skills/skill-resource-data.js';
+import { getSkill, listSkills, readSkillDirectory } from '../../src/server/skills/skill-resource-data.js';
 import { SkillCatalogCache, SKILL_SNAPSHOT_MAX_AGE_MS } from '../../src/server/skills/skill-catalog-cache.js';
 import { loadSkills } from '../../src/server/skills/skill-loader.js';
 
@@ -455,5 +455,155 @@ describe('loadSkills', () => {
 			})
 		);
 		await expect(loadSkills(root)).rejects.toThrow(/maximum resource count/u);
+	});
+});
+
+describe('loadSkills curated mcp metadata', () => {
+	async function writeSkillWithMcp(mcp: unknown): Promise<void> {
+		await writeSkill();
+		await mutateManifest((manifest) => {
+			(manifest.skills as Record<string, unknown>[])[0]!.mcp = mcp;
+		});
+	}
+
+	it('omits mcp and reports no filters for unfiltered snapshots', async () => {
+		await writeSkill();
+		const catalog = await loadSkills(root);
+		expect(catalog.hasMcpFilters).toBe(false);
+		expect(catalog.entries[0]).not.toHaveProperty('mcp');
+	});
+
+	it.each([
+		[{ profiles: ['legacy'] }, { profiles: ['legacy'], requiresCapabilities: [], requiresTools: [] }],
+		[{ profiles: ['ptc'] }, { profiles: ['ptc'], requiresCapabilities: [], requiresTools: [] }],
+		[
+			{
+				profiles: ['legacy', 'ptc'],
+				requiresCapabilities: ['authenticated', 'canManageJobsAndSandboxes'],
+				requiresTools: ['hf_jobs'],
+			},
+			{
+				profiles: ['legacy', 'ptc'],
+				requiresCapabilities: ['authenticated', 'canManageJobsAndSandboxes'],
+				requiresTools: ['hf_jobs'],
+			},
+		],
+	])('accepts valid mcp metadata %j', async (mcp, expected) => {
+		await writeSkillWithMcp(mcp);
+		const catalog = await loadSkills(root);
+		expect(catalog.hasMcpFilters).toBe(true);
+		expect(catalog.entries[0]?.mcp).toEqual(expected);
+	});
+
+	it('never exposes mcp metadata on skills/list or skills/get', async () => {
+		await writeSkillWithMcp({ profiles: ['legacy'], requiresTools: ['hf_jobs'] });
+		const catalog = await loadSkills(root);
+		const listed = listSkills(catalog)?.skills[0];
+		expect(Object.keys(listed ?? {}).sort()).toEqual(['frontmatter', 'resources', 'uri']);
+		expect(getSkill(catalog, 'skill://alpha/SKILL.md')).toEqual(listed);
+	});
+
+	it.each([
+		['a non-object', ['legacy'], /mcp must be an object/u],
+		['an unknown key', { profiles: ['legacy'], extra: true }, /unknown key: extra/u],
+		['missing profiles', {}, /mcp\.profiles must be an array/u],
+		['empty profiles', { profiles: [] }, /mcp\.profiles must not be empty/u],
+		['an unknown profile', { profiles: ['codemode'] }, /mcp\.profiles contains an invalid value/u],
+		['a duplicate profile', { profiles: ['ptc', 'ptc'] }, /mcp\.profiles contains a duplicate/u],
+		[
+			'an unknown capability',
+			{ profiles: ['legacy'], requiresCapabilities: ['admin'] },
+			/requiresCapabilities contains an invalid value/u,
+		],
+		[
+			'a non-array capability list',
+			{ profiles: ['legacy'], requiresCapabilities: 'verified' },
+			/requiresCapabilities must be an array/u,
+		],
+		['an empty tool name', { profiles: ['legacy'], requiresTools: [''] }, /requiresTools contains an invalid value/u],
+		['an untrimmed tool name', { profiles: ['legacy'], requiresTools: [' hf_jobs'] }, /requiresTools contains/u],
+		['a non-string tool name', { profiles: ['legacy'], requiresTools: [1] }, /requiresTools contains/u],
+		[
+			'a duplicate tool name',
+			{ profiles: ['legacy'], requiresTools: ['a', 'a'] },
+			/requiresTools contains a duplicate/u,
+		],
+	])('rejects mcp metadata with %s', async (_label, mcp, error) => {
+		await writeSkillWithMcp(mcp);
+		await expect(loadSkills(root)).rejects.toThrow(error);
+	});
+
+	it('rejects overlapping ancestor/descendant skill roots in curated snapshots while allowing sibling paths', async () => {
+		const parentMd = '---\nname: parent\ndescription: visible parent\n---\n\n# parent\n';
+		const hyphenSiblingMd = '---\nname: parent-tools\ndescription: intervening sibling\n---\n\n# parent-tools\n';
+		const childMd = '---\nname: child\ndescription: restricted child\n---\n\n# child\n';
+		await mkdir(path.join(root, 'parent', 'child'), { recursive: true });
+		await mkdir(path.join(root, 'parent-tools'), { recursive: true });
+		await writeFile(path.join(root, 'parent', 'SKILL.md'), parentMd);
+		await writeFile(path.join(root, 'parent-tools', 'SKILL.md'), hyphenSiblingMd);
+		await writeFile(path.join(root, 'parent', 'child', 'SKILL.md'), childMd);
+		await writeFile(
+			path.join(root, 'skills.json'),
+			JSON.stringify({
+				skills: [
+					{
+						uri: 'skill://parent/SKILL.md',
+						frontmatter: { name: 'parent', description: 'visible parent' },
+						mcp: { profiles: ['legacy'] },
+						resources: [
+							{ uri: 'skill://parent/SKILL.md', digest: digest(parentMd) },
+							{ uri: 'skill://parent/child/SKILL.md', digest: digest(childMd) },
+						],
+					},
+					{
+						uri: 'skill://parent-tools/SKILL.md',
+						frontmatter: { name: 'parent-tools', description: 'intervening sibling' },
+						mcp: { profiles: ['legacy'] },
+						resources: [{ uri: 'skill://parent-tools/SKILL.md', digest: digest(hyphenSiblingMd) }],
+					},
+					{
+						uri: 'skill://parent/child/SKILL.md',
+						frontmatter: { name: 'child', description: 'restricted child' },
+						mcp: { profiles: ['legacy'], requiresCapabilities: ['canManageJobsAndSandboxes'] },
+						resources: [{ uri: 'skill://parent/child/SKILL.md', digest: digest(childMd) }],
+					},
+				],
+			})
+		);
+		await expect(loadSkills(root)).rejects.toThrow('overlapping skill roots');
+
+		// Sibling nested paths without an ancestor entry remain valid.
+		const siblingRoot = await mkdtemp(path.join(tmpdir(), 'hf-skill-siblings-'));
+		try {
+			const aMd = '---\nname: a\ndescription: sibling a\n---\n\n# a\n';
+			const bMd = '---\nname: b\ndescription: sibling b\n---\n\n# b\n';
+			await mkdir(path.join(siblingRoot, 'org', 'a'), { recursive: true });
+			await mkdir(path.join(siblingRoot, 'org', 'b'), { recursive: true });
+			await writeFile(path.join(siblingRoot, 'org', 'a', 'SKILL.md'), aMd);
+			await writeFile(path.join(siblingRoot, 'org', 'b', 'SKILL.md'), bMd);
+			await writeFile(
+				path.join(siblingRoot, 'skills.json'),
+				JSON.stringify({
+					skills: [
+						{
+							uri: 'skill://org/a/SKILL.md',
+							frontmatter: { name: 'a', description: 'sibling a' },
+							mcp: { profiles: ['legacy'] },
+							resources: [{ uri: 'skill://org/a/SKILL.md', digest: digest(aMd) }],
+						},
+						{
+							uri: 'skill://org/b/SKILL.md',
+							frontmatter: { name: 'b', description: 'sibling b' },
+							mcp: { profiles: ['ptc'] },
+							resources: [{ uri: 'skill://org/b/SKILL.md', digest: digest(bMd) }],
+						},
+					],
+				})
+			);
+			const loaded = await loadSkills(siblingRoot);
+			expect(loaded.entries.map((entry) => entry.skillPath)).toEqual(['org/a', 'org/b']);
+		} finally {
+			await rm(siblingRoot, { recursive: true, force: true });
+		}
 	});
 });

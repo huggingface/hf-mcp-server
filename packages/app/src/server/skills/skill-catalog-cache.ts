@@ -1,5 +1,8 @@
 import type { SkillCatalogStatus } from '../../shared/skill-catalog-status.js';
+import { resetDefinitionTagsMemo } from '../definition-tags/memo.js';
 import { logger } from '../utils/logger.js';
+import { skillsLiveMetrics } from '../utils/skills-live-metrics.js';
+import { toSkillCatalogSummaries } from './skill-filter.js';
 import { loadSkills } from './skill-loader.js';
 import type { SkillCatalog } from './skill-types.js';
 
@@ -9,6 +12,7 @@ export const SKILL_SNAPSHOT_MAX_AGE_MS = 3 * 60 * 60 * 1000;
 export const SKILL_SNAPSHOT_RETRY_DELAY_MS = 5 * 60 * 1000;
 
 type SnapshotLoader = (rootDir: string, loadedAt?: number) => Promise<SkillCatalog>;
+export type SkillCatalogListener = (catalog: SkillCatalog) => void;
 
 export class SkillCatalogCache {
 	private current: SkillCatalog | null = null;
@@ -17,6 +21,7 @@ export class SkillCatalogCache {
 	private lastAttemptAt: number | null = null;
 	private lastFailureAt: number | null = null;
 	private refreshFailures = 0;
+	private readonly listeners = new Set<SkillCatalogListener>();
 
 	constructor(
 		private readonly rootDir: string,
@@ -35,6 +40,7 @@ export class SkillCatalogCache {
 				this.lastFailureAt = null;
 				this.refreshFailures = 0;
 				this.nextRefreshAttemptAt = candidate.loadedAt + SKILL_SNAPSHOT_MAX_AGE_MS;
+				this.notify(candidate);
 				logger.info(
 					{
 						rootDir: this.rootDir,
@@ -59,6 +65,33 @@ export class SkillCatalogCache {
 				this.refreshInFlight = null;
 			});
 		return this.refreshInFlight;
+	}
+
+	private notify(catalog: SkillCatalog, listeners: Iterable<SkillCatalogListener> = this.listeners): void {
+		for (const listener of listeners) {
+			try {
+				listener(catalog);
+			} catch (err) {
+				logger.warn({ err }, 'skills snapshot listener failed');
+			}
+		}
+	}
+
+	/**
+	 * Calls `listener` with every snapshot that becomes current (immediately with the
+	 * current one, if loaded). Returns an unsubscribe function.
+	 */
+	onLoaded(listener: SkillCatalogListener): () => void {
+		this.listeners.add(listener);
+		if (this.current) this.notify(this.current, [listener]);
+		return () => {
+			this.listeners.delete(listener);
+		};
+	}
+
+	/** Synchronous read of the currently loaded snapshot without triggering I/O. */
+	peekCurrent(): SkillCatalog | null {
+		return this.current;
 	}
 
 	async get(): Promise<SkillCatalog | null> {
@@ -117,6 +150,10 @@ export class SkillCatalogCache {
 }
 
 const skillCatalogCache = new SkillCatalogCache(SKILLS_DIR);
+skillCatalogCache.onLoaded((catalog) => {
+	resetDefinitionTagsMemo();
+	skillsLiveMetrics.setCatalogSkills(toSkillCatalogSummaries(catalog), catalog.loadedAt);
+});
 
 export function getSkillCatalog(): Promise<SkillCatalog | null> {
 	return skillCatalogCache.get();
@@ -124,6 +161,19 @@ export function getSkillCatalog(): Promise<SkillCatalog | null> {
 
 export function getSkillCatalogRemainingTtlMs(snapshot: SkillCatalog): number {
 	return skillCatalogCache.getRemainingTtlMs(snapshot);
+}
+
+/** Synchronous read of the currently loaded snapshot without triggering I/O. */
+export function peekSkillCatalog(): SkillCatalog | null {
+	return skillCatalogCache.peekCurrent();
+}
+
+/**
+ * Subscribes to snapshot swaps (and the current snapshot, if loaded) without
+ * triggering I/O, e.g. for metrics attribution. Returns an unsubscribe function.
+ */
+export function onSkillCatalogLoaded(listener: SkillCatalogListener): () => void {
+	return skillCatalogCache.onLoaded(listener);
 }
 
 /** Dashboard polling must not initiate catalog loads. */
