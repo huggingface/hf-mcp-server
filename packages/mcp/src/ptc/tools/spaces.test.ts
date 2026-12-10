@@ -213,6 +213,26 @@ describe('hf_space_invoke', () => {
 		).rejects.toThrow(/painter_generate/);
 	});
 
+	it('maps upstream 404/405 during invocation to UNSUPPORTED instead of misleading tool NOT_FOUND', async () => {
+		const fetch = hubFetchMock(SPACE);
+		schemaMock.mockResolvedValue(TOOLS);
+		callMock.mockRejectedValueOnce(
+			Object.assign(new Error('Error POSTing to endpoint (HTTP 404): Not Found'), { statusCode: 404 })
+		);
+		await expect(
+			callPtcTool(
+				tool('hf_space_invoke'),
+				{ space: 'acme/painter', tool: 'painter_generate', arguments: { prompt: 'cat' } },
+				{ fetch }
+			)
+		).rejects.toMatchObject({
+			code: 'UNSUPPORTED',
+			message: expect.stringContaining(
+				'Space acme/painter tool painter_generate: MCP endpoint returned HTTP 404'
+			) as string,
+		});
+	});
+
 	it('returns Space tool errors as isError results', async () => {
 		const fetch = hubFetchMock(SPACE);
 		schemaMock.mockResolvedValue(TOOLS);
@@ -556,7 +576,7 @@ describe('hf_space_invoke deadline and cancellation', () => {
 
 	it('names the Space and tool when the call fails with an HTTP status', async () => {
 		schemaMock.mockResolvedValue(TOOLS);
-		callMock.mockRejectedValue(Object.assign(new Error('Not Found'), { status: 404 }));
+		callMock.mockRejectedValue(Object.assign(new Error('Bad Gateway'), { status: 502 }));
 		await expect(
 			callPtcTool(
 				tool('hf_space_invoke'),
@@ -564,7 +584,7 @@ describe('hf_space_invoke deadline and cancellation', () => {
 				{ fetch: hubFetchMock(SPACE) }
 			)
 		).rejects.toMatchObject({
-			code: 'NOT_FOUND',
+			code: 'UPSTREAM_HTTP',
 			message: expect.stringContaining('Space acme/painter tool painter_generate') as string,
 		});
 	});
