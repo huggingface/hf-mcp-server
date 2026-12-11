@@ -110,7 +110,10 @@ export const JsonRpcErrors = {
 	authenticationFailed: (id: string | number | null = null, message: string = 'Authentication failed') =>
 		createJsonRpcError(JSON_RPC_ERROR_CODES.AUTHENTICATION_FAILED, message, id),
 
-	/** Same shape as the adapter's ProtocolError: `data.staleTags` echoes the client's stale tags. */
-	definitionTagMismatch: (staleTags: Record<string, string>, message: string, id: string | number | null = null) =>
-		createJsonRpcError(JSON_RPC_ERROR_CODES.DEFINITION_TAG_MISMATCH, message, id, { staleTags }),
+	/** Same shape as the adapter's ProtocolError: echoes the client's stale tags (and optional stalePrimitiveTag). */
+	definitionTagMismatch: (
+		data: { staleTags: Record<string, string>; stalePrimitiveTag?: string },
+		message: string,
+		id: string | number | null = null
+	) => createJsonRpcError(JSON_RPC_ERROR_CODES.DEFINITION_TAG_MISMATCH, message, id, data),
 } as const;

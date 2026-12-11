@@ -6,6 +6,12 @@ export type TaggedMethod = (typeof TAGGED_METHODS)[number];
 /** Method -> the stale tag the client sent (never a current tag). */
 export type StaleTags = Partial<Record<TaggedMethod, string>>;
 
+/** Error data returned on TAG_MISMATCH: echoes only the client's stale tags, never current ones. */
+export interface TagMismatchData {
+	staleTags: StaleTags;
+	stalePrimitiveTag?: string;
+}
+
 // Canonicalize the JSON wire representation: undefined object properties are absent,
 // array order is semantic, and object keys are sorted independently of insertion order.
 function canonical(value: unknown): string {
