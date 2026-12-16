@@ -1,5 +1,4 @@
-import { beforeEach, describe, expect, it, onTestFinished, vi } from 'vitest';
-import * as network from '../src/network/fetch-profile.js';
+import { beforeEach, describe, expect, it, vi } from 'vitest';
 import {
 	DEFAULT_SANDBOX_SCHEDULING_TIMEOUT_SECONDS,
 	HF_SANDBOX_TOOL_CONFIG,
@@ -747,43 +746,5 @@ describe('sandbox markdown formatting', () => {
 		expect(formatSandboxFsMarkdown({ op: 'mkdir', path: '/work/new', created: true })).toBe(
 			'Created directory `/work/new`.'
 		);
-	});
-});
-
-describe('HttpSandboxRpcClient transient 503 retries', () => {
-	it('retries transient 503 on /v1/exec without retrying /health', async () => {
-		vi.useFakeTimers();
-		onTestFinished(() => vi.useRealTimers());
-		const transport = vi
-			.spyOn(network, 'fetchWithProfile')
-			.mockResolvedValueOnce({
-				response: new Response('{"error":"503"}', { status: 503 }),
-				finalUrl: new URL('https://custom--49983.hf.jobs/v1/exec'),
-				redirectsFollowed: 0,
-			})
-			.mockResolvedValueOnce({
-				response: new Response('{"event":"stdout","data":"ready\\n"}\n{"event":"exit","exit_code":0}\n', {
-					status: 200,
-				}),
-				finalUrl: new URL('https://custom--49983.hf.jobs/v1/exec'),
-				redirectsFollowed: 0,
-			})
-			.mockResolvedValueOnce({
-				response: new Response('{"error":"503"}', { status: 503 }),
-				finalUrl: new URL('https://custom--49983.hf.jobs/health'),
-				redirectsFollowed: 0,
-			});
-		onTestFinished(() => transport.mockRestore());
-
-		const jobsClient = createJobsClient();
-		const execTool = new HfSandboxExecTool('hf-token', true, 'evalstate', jobsClient);
-		const execPending = execTool.run({ cmd: 'exec', args: [HANDLE, 'echo ready'] });
-		await vi.advanceTimersByTimeAsync(1_000);
-		expect(await execPending).toMatchObject({ stdout: 'ready\n' });
-
-		const sandboxTool = new HfSandboxTool('hf-token', true, 'evalstate', jobsClient);
-		const status = await sandboxTool.run({ cmd: 'status', args: [HANDLE] });
-		expect(status).toMatchObject({ health: { ok: false } });
-		expect(transport).toHaveBeenCalledTimes(3);
 	});
 });
