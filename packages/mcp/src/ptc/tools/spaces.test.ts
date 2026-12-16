@@ -1,4 +1,5 @@
 import { afterEach, describe, expect, it, vi } from 'vitest';
+import { SpaceHttpError } from '../../space/utils/space-http.js';
 import type * as SpaceHttpModule from '../../space/utils/space-http.js';
 import { callPtcTool, type PtcTool } from '../core/tool.js';
 import { SPACES_TOOLS } from './spaces.js';
@@ -213,12 +214,10 @@ describe('hf_space_invoke', () => {
 		).rejects.toThrow(/painter_generate/);
 	});
 
-	it('maps upstream 404/405 during invocation to UNSUPPORTED instead of misleading tool NOT_FOUND', async () => {
+	it('reports unsupported MCP endpoints separately from missing tools', async () => {
 		const fetch = hubFetchMock(SPACE);
 		schemaMock.mockResolvedValue(TOOLS);
-		callMock.mockRejectedValueOnce(
-			Object.assign(new Error('Error POSTing to endpoint (HTTP 404): Not Found'), { statusCode: 404 })
-		);
+		callMock.mockRejectedValueOnce(new SpaceHttpError(404, 'No compatible MCP endpoint'));
 		await expect(
 			callPtcTool(
 				tool('hf_space_invoke'),
@@ -227,9 +226,7 @@ describe('hf_space_invoke', () => {
 			)
 		).rejects.toMatchObject({
 			code: 'UNSUPPORTED',
-			message: expect.stringContaining(
-				'Space acme/painter tool painter_generate: MCP endpoint returned HTTP 404'
-			) as string,
+			message: expect.stringContaining('Space acme/painter tool painter_generate') as string,
 		});
 	});
 
@@ -576,7 +573,7 @@ describe('hf_space_invoke deadline and cancellation', () => {
 
 	it('names the Space and tool when the call fails with an HTTP status', async () => {
 		schemaMock.mockResolvedValue(TOOLS);
-		callMock.mockRejectedValue(Object.assign(new Error('Bad Gateway'), { status: 502 }));
+		callMock.mockRejectedValue(Object.assign(new Error('Not Found'), { status: 404 }));
 		await expect(
 			callPtcTool(
 				tool('hf_space_invoke'),
@@ -584,7 +581,7 @@ describe('hf_space_invoke deadline and cancellation', () => {
 				{ fetch: hubFetchMock(SPACE) }
 			)
 		).rejects.toMatchObject({
-			code: 'UPSTREAM_HTTP',
+			code: 'NOT_FOUND',
 			message: expect.stringContaining('Space acme/painter tool painter_generate') as string,
 		});
 	});

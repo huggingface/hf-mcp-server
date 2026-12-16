@@ -1,12 +1,12 @@
-import { Client, SSEClientTransport, StreamableHTTPClientTransport, Protocol } from '@modelcontextprotocol/client';
+import { Client, StreamableHTTPClientTransport, Protocol } from '@modelcontextprotocol/client';
 import type {
-	SSEClientTransportOptions,
 	StreamableHTTPClientTransportOptions,
 	CallToolResult,
 	Progress,
 	RequestOptions,
 	Transport,
 } from '@modelcontextprotocol/client';
+import { SpaceHttpError } from './space-http.js';
 import { logger } from '../../logger.js';
 import { fetchWithProfile, NETWORK_FETCH_PROFILES } from '../../network/fetch-profile.js';
 import { createGradioMcpPolicy, parseAndValidateUrl } from '../../network/url-policy.js';
@@ -100,32 +100,9 @@ export function rewriteReplicaUrlsInResult(
 	};
 }
 
-function deriveGradioSseFallbackUrl(mcpUrl: URL): URL | null {
-	if (mcpUrl.pathname !== '/gradio_api/mcp' && mcpUrl.pathname !== '/gradio_api/mcp/') {
-		return null;
-	}
-	const fallback = new URL(mcpUrl.toString());
-	fallback.pathname = '/gradio_api/mcp/sse';
-	return parseAndValidateUrl(fallback.toString(), createGradioMcpPolicy());
-}
-
-function isSseFallbackStatus(error: unknown, lastStatus: number | undefined): boolean {
-	if (lastStatus === 404 || lastStatus === 405) return true;
-	if (error && typeof error === 'object') {
-		const record = error as { statusCode?: unknown; status?: unknown; code?: unknown };
-		const status = record.statusCode ?? record.status ?? record.code;
-		if (status === 404 || status === 405) return true;
-	}
-	if (error instanceof Error && /\b(?:HTTP|status)\s+40[45]\b/i.test(error.message)) {
-		return true;
-	}
-	return false;
-}
-
 /**
- * Shared helper to call a Gradio MCP tool over Streamable HTTP (falling back to legacy SSE on 404/405),
- * capturing response headers (including X-Proxied-Replica).
- * This handles transport setup and cleans up the client connection.
+ * Shared helper to call a Gradio MCP tool over Streamable HTTP, capturing response headers (including X-Proxied-Replica).
+ * This handles Streamable HTTP setup and cleans up the client connection.
  */
 export async function callGradioToolWithHeaders(
 	mcpUrl: string,
@@ -140,7 +117,6 @@ export async function callGradioToolWithHeaders(
 
 	const capturedHeaders: Record<string, string> = {};
 	let loggedHeader = false;
-	let lastResponseStatus: number | undefined;
 
 	const handleHeaders = (headers: Headers): void => {
 		const proxiedReplica = headers.get('x-proxied-replica') ?? '';
@@ -153,6 +129,7 @@ export async function callGradioToolWithHeaders(
 		options.onHeaders?.(headers);
 	};
 
+	let legacyMcpUrl: URL | undefined;
 	const captureHeadersFetch: StreamableHTTPClientTransportOptions['fetch'] = async (url, init) => {
 		const method = init?.method ?? 'GET';
 		let requestSummary: {
@@ -181,19 +158,41 @@ export async function callGradioToolWithHeaders(
 				requestSummary = null;
 			}
 		}
+		const isMcpEndpoint = url.toString() === validatedMcpUrl.href;
+		let target = isMcpEndpoint && legacyMcpUrl ? legacyMcpUrl.href : url.toString();
 		logger.trace('[gradio] upstream fetch', {
 			method,
-			url: url.toString(),
+			url: target,
 			hasBody: Boolean(init?.body),
 			requestSummary,
 		});
-		const { response } = await fetchWithProfile(url.toString(), mcpRequestProfile, {
-			requestInit: init,
-		});
-		lastResponseStatus = response.status;
+		let { response } = await fetchWithProfile(target, mcpRequestProfile, { requestInit: init });
+
+		// Gradio 5.32–5.38 mounted Streamable HTTP at /mcp/http/. Only retry the handshake,
+		// never a tools/call (including when GRADIO_SKIP_INITIALIZE is set).
+		if (
+			isMcpEndpoint &&
+			!legacyMcpUrl &&
+			/^\/gradio_api\/mcp\/?$/.test(validatedMcpUrl.pathname) &&
+			requestSummary?.method === 'initialize' &&
+			!requestSummary.isBatch &&
+			(response.status === 404 || response.status === 405)
+		) {
+			await response.body?.cancel();
+			callSignal?.throwIfAborted();
+			legacyMcpUrl = new URL(validatedMcpUrl);
+			legacyMcpUrl.pathname = '/gradio_api/mcp/http/';
+			target = legacyMcpUrl.href;
+			logger.trace('[gradio] trying legacy Streamable HTTP endpoint', { url: target });
+			({ response } = await fetchWithProfile(target, mcpRequestProfile, { requestInit: init }));
+			if (response.status === 404 || response.status === 405) {
+				await response.body?.cancel();
+				throw new SpaceHttpError(response.status, 'No compatible Gradio Streamable HTTP endpoint');
+			}
+		}
 		logger.trace('[gradio] upstream response', {
 			method,
-			url: url.toString(),
+			url: target,
 			status: response.status,
 			contentType: response.headers.get('content-type') ?? null,
 			mcpSessionId: response.headers.get('mcp-session-id') ?? null,
@@ -212,102 +211,74 @@ export async function callGradioToolWithHeaders(
 	const clientOptions = {
 		capabilities: {},
 	};
-	const createClient = () =>
-		skipInitialize ? new GradioClient(clientInfo, clientOptions) : new Client(clientInfo, clientOptions);
+	const remoteClient = skipInitialize
+		? new GradioClient(clientInfo, clientOptions)
+		: new Client(clientInfo, clientOptions);
 
-	const customRequestInit: RequestInit | undefined = hfToken
-		? { headers: { 'X-HF-Authorization': `Bearer ${hfToken}` } }
-		: undefined;
-
-	const attachTransportLogging = (transport: Transport, getIsClosing: () => boolean): void => {
-		transport.onmessage = (message) => {
-			const messageInfo =
-				message && typeof message === 'object'
-					? {
-							hasId: 'id' in message,
-							id: (message as { id?: unknown }).id ?? null,
-							method: 'method' in message ? (message as { method?: unknown }).method : null,
-							isResult: 'result' in message,
-							isError: 'error' in message,
-						}
-					: { messageType: typeof message };
-			logger.trace('[gradio] transport message', messageInfo);
-		};
-		transport.onerror = (error) => {
-			if (getIsClosing() && error instanceof Error && error.message.includes('AbortError')) {
-				logger.trace('[gradio] transport aborted after close', { message: error.message });
-				return;
-			}
-			logger.trace('[gradio] transport error', { error });
-		};
-		transport.onclose = () => {
-			logger.trace('[gradio] transport closed');
-		};
-	};
-
-	const signals = [
-		...(options.signal ? [options.signal] : []),
-		...(options.maxTotalMs !== undefined ? [AbortSignal.timeout(options.maxTotalMs)] : []),
-	];
-	const callSignal = signals.length > 1 ? AbortSignal.any(signals) : signals[0];
-
-	let remoteClient = createClient();
-	let isClosing = false;
-
-	const streamableOptions: StreamableHTTPClientTransportOptions = {
+	// Create Streamable HTTP transport with HF token if available
+	const transportOptions: StreamableHTTPClientTransportOptions = {
 		fetch: captureHeadersFetch,
-		...(customRequestInit ? { requestInit: customRequestInit } : {}),
 	};
+	if (hfToken) {
+		const customHeaders = {
+			'X-HF-Authorization': `Bearer ${hfToken}`,
+		};
+
+		// Headers for Streamable HTTP requests
+		transportOptions.requestInit = {
+			headers: customHeaders,
+		};
+	}
 
 	logger.trace('[gradio] connecting streamable client', {
 		mcpUrl: validatedMcpUrl.toString(),
 		hasToken: Boolean(hfToken),
 		skipInitialize,
 	});
-	const streamableTransport = new StreamableHTTPClientTransport(validatedMcpUrl, streamableOptions);
-	attachTransportLogging(streamableTransport, () => isClosing);
-
-	const connectWithWatchdog = async (client: Client, transport: Transport, targetUrl: URL): Promise<void> => {
-		let connectCompleted = false;
-		const connectWatchdog = setTimeout(() => {
-			if (!connectCompleted) {
-				logger.trace('[gradio] connect still pending', { mcpUrl: targetUrl.toString() });
-			}
-		}, 15000);
-		try {
-			await client.connect(transport, callSignal ? { signal: callSignal } : undefined);
-			connectCompleted = true;
-		} finally {
-			clearTimeout(connectWatchdog);
-		}
+	const transport = new StreamableHTTPClientTransport(validatedMcpUrl, transportOptions);
+	let isClosing = false;
+	transport.onmessage = (message) => {
+		const messageInfo =
+			message && typeof message === 'object'
+				? {
+						hasId: 'id' in message,
+						id: (message as { id?: unknown }).id ?? null,
+						method: 'method' in message ? (message as { method?: unknown }).method : null,
+						isResult: 'result' in message,
+						isError: 'error' in message,
+					}
+				: { messageType: typeof message };
+		logger.trace('[gradio] transport message', messageInfo);
 	};
-
-	try {
-		await connectWithWatchdog(remoteClient, streamableTransport, validatedMcpUrl);
-		logger.trace('[gradio] connected streamable client', { mcpUrl: validatedMcpUrl.toString() });
-	} catch (streamableError) {
-		const sseUrl = deriveGradioSseFallbackUrl(validatedMcpUrl);
-		if (!sseUrl || callSignal?.aborted || !isSseFallbackStatus(streamableError, lastResponseStatus)) {
-			throw streamableError;
+	transport.onerror = (error) => {
+		if (isClosing && error instanceof Error && error.message.includes('AbortError')) {
+			logger.trace('[gradio] transport aborted after close', { message: error.message });
+			return;
 		}
-		isClosing = true;
-		await remoteClient.close().catch(() => {});
-		isClosing = false;
-
-		logger.trace('[gradio] streamable connect returned 404/405, falling back to SSE', {
-			mcpUrl: validatedMcpUrl.toString(),
-			sseUrl: sseUrl.toString(),
-		});
-		remoteClient = createClient();
-		const sseOptions: SSEClientTransportOptions = {
-			fetch: captureHeadersFetch,
-			...(customRequestInit ? { requestInit: customRequestInit } : {}),
-		};
-		const sseTransport = new SSEClientTransport(sseUrl, sseOptions);
-		attachTransportLogging(sseTransport, () => isClosing);
-		await connectWithWatchdog(remoteClient, sseTransport, sseUrl);
-		logger.trace('[gradio] connected SSE client', { sseUrl: sseUrl.toString() });
+		logger.trace('[gradio] transport error', { error });
+	};
+	transport.onclose = () => {
+		logger.trace('[gradio] transport closed');
+	};
+	let connectCompleted = false;
+	const connectWatchdog = setTimeout(() => {
+		if (!connectCompleted) {
+			logger.trace('[gradio] connect still pending', { mcpUrl: validatedMcpUrl.toString() });
+		}
+	}, 15000);
+	const signals = [
+		...(options.signal ? [options.signal] : []),
+		...(options.maxTotalMs !== undefined ? [AbortSignal.timeout(options.maxTotalMs)] : []),
+	];
+	const callSignal = signals.length > 1 ? AbortSignal.any(signals) : signals[0];
+	try {
+		await remoteClient.connect(transport, callSignal ? { signal: callSignal } : undefined);
+	} finally {
+		clearTimeout(connectWatchdog);
 	}
+	connectCompleted = true;
+	clearTimeout(connectWatchdog);
+	logger.trace('[gradio] connected streamable client', { mcpUrl: validatedMcpUrl.toString() });
 
 	try {
 		const requestOptions: RequestOptions = {
