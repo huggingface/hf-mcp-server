@@ -1,6 +1,8 @@
 import { z } from 'zod';
 import { parseCommandArgs, type CommandOptionMap } from './command-args.js';
 
+export const PARENT_COMMIT_PATTERN = /^(?:[0-9A-Fa-f]{40}|[0-9A-Fa-f]{64})$/;
+
 export const HF_FS_WRITE_OPERATIONS = ['put', 'rm'] as const;
 
 export type HfFsWriteOperation = (typeof HF_FS_WRITE_OPERATIONS)[number];
@@ -30,7 +32,7 @@ For put, provide file data in the separate content field. Content is UTF-8 text 
 Use --create-pr to propose a change when direct repository writes are unavailable or undesirable.
 Branches, pull requests, descriptions, and parent commits are not supported for buckets.
 A URI '@revision' and --branch are equivalent; do not specify conflicting values.
---parent-commit must be a 40-character Git commit SHA and prevents overwriting concurrent changes.
+--parent-commit must be a full Git commit SHA (40 or 64 hex characters) and prevents overwriting concurrent changes.
 No pipes, redirects, shell expansion, or multiple commands.`;
 
 export const HF_FS_WRITE_SCHEMA = z.object({
@@ -75,8 +77,8 @@ export function parseHfFsWriteRequest(request: HfFsWriteRequest): HfFsWriteParam
 		throw new Error(`EINVAL: unexpected argument for ${request.cmd}: ${positionals[1] ?? ''}`);
 	}
 	const parentCommit = options.parent_commit as string | undefined;
-	if (parentCommit !== undefined && !/^[0-9A-Fa-f]{40}$/.test(parentCommit)) {
-		throw new Error('EINVAL: --parent-commit requires a 40-character Git commit SHA');
+	if (parentCommit !== undefined && !PARENT_COMMIT_PATTERN.test(parentCommit)) {
+		throw new Error('EINVAL: --parent-commit requires a full Git commit SHA (40 or 64 hex characters)');
 	}
 	const params: HfFsWriteParams = {
 		op: request.cmd,

@@ -16,6 +16,7 @@ import type { HfJobOutput, HfScheduledJobOutput } from '../../jobs/hf-jobs-outpu
 import { fetchJobLogs } from '../../jobs/sse-handler.js';
 import {
 	JOB_ARCHS,
+	JOB_VOLUME_TYPES,
 	jobLabelsSchema,
 	jobLogTailSchema,
 	type JobInfo,
@@ -125,7 +126,7 @@ const jobRecordSchema = z
 
 const volumeSchema = z
 	.object({
-		kind: z.enum(['bucket', 'model', 'dataset', 'space']),
+		kind: z.enum(JOB_VOLUME_TYPES),
 		source: z.string(),
 		mountPath: z.string(),
 		revision: z.string().optional(),
@@ -361,7 +362,7 @@ const specFields = {
 		.default(false)
 		.describe('Pass your token to the job as secret HF_TOKEN; enables "$HF_TOKEN" in secrets.'),
 	volumes: z
-		.array(z.string().max(1024))
+		.array(z.string().max(1024).describe('Docker: hf://container-creds/owner/repo:/docker (pull only; :rw for push).'))
 		.max(20)
 		.optional()
 		.describe('FUSE (~80 MB/s; repos ro, buckets rw): "hf://datasets/o/d[@rev][/p]:/data:ro".'),

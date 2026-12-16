@@ -352,7 +352,13 @@ describe('HF Jobs structured output', () => {
 	});
 
 	it('returns a sanitized scheduled job and acknowledgement outcomes', async () => {
-		vi.spyOn(JobsApiClient.prototype, 'getScheduledJob').mockResolvedValue(scheduledJob);
+		vi.spyOn(JobsApiClient.prototype, 'getScheduledJob').mockResolvedValue({
+			...scheduledJob,
+			jobSpec: {
+				...scheduledJob.jobSpec,
+				volumes: [{ type: 'container-creds', source: 'org/builder', mountPath: '/docker', readOnly: false }],
+			},
+		});
 		vi.spyOn(JobsApiClient.prototype, 'deleteScheduledJob').mockResolvedValue();
 
 		const inspect = await new HfJobsTool('token', true).execute({
@@ -364,9 +370,14 @@ describe('HF Jobs structured output', () => {
 			args: { scheduled_job_id: 'scheduled-123' },
 		});
 
-		expect(inspect.structuredContent.outcome).toMatchObject({
+		expect(HF_JOBS_OUTPUT_SCHEMA.parse(inspect.structuredContent).outcome).toMatchObject({
 			kind: 'scheduled_job',
-			scheduled_job: { id: 'scheduled-123' },
+			scheduled_job: {
+				id: 'scheduled-123',
+				job_spec: {
+					volumes: [{ type: 'container-creds', source: 'org/builder', mount_path: '/docker', read_only: false }],
+				},
+			},
 		});
 		expect(deleted.structuredContent.outcome).toMatchObject({
 			kind: 'acknowledgement',

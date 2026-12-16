@@ -68,7 +68,8 @@ export interface JobOwner {
 /**
  * Hugging Face Hub volume mounted into a Job container.
  */
-export type JobVolumeType = 'bucket' | 'model' | 'dataset' | 'space';
+export const JOB_VOLUME_TYPES = ['bucket', 'model', 'dataset', 'space', 'container-creds'] as const;
+export type JobVolumeType = (typeof JOB_VOLUME_TYPES)[number];
 
 export interface JobVolume {
 	type: JobVolumeType;
@@ -203,6 +204,13 @@ export const jobSubmissionLabelsSchema = z
 	});
 
 const submissionArgsSchema = jobSubmissionLabelsSchema.safeExtend({
+	volumes: z
+		.array(z.string())
+		.optional()
+		.describe(
+			'Mount hf://TYPE/OWNER/NAME[/PATH]:/MOUNT_PATH[:ro|:rw] (models, datasets, spaces, buckets). ' +
+				'For Docker credentials use hf://container-creds/OWNER/NAME:/docker (pull only; append :rw for push; no path or revision).'
+		),
 	...commonArgsSchema.shape,
 	resource_group_id: z
 		.string()
@@ -244,14 +252,6 @@ export const runArgsSchema = submissionArgsSchema.safeExtend({
 		.describe('Secrets as key-value pairs. Use HF_TOKEN=$HF_TOKEN to include your token'),
 	timeout: z.string().optional().describe('Max duration (e.g., "5m", "2h", "30s"). Default: 30m').default('30m'),
 	scheduling_timeout: schedulingTimeoutArgSchema,
-	volumes: z
-		.array(z.string())
-		.optional()
-		.describe(
-			'Volume mounts using hf:// URLs. Format: hf://TYPE/OWNER/NAME[/PATH]:/MOUNT_PATH[:ro|:rw]. ' +
-				'TYPE is models, datasets, spaces, or buckets. ' +
-				'Examples: ["hf://datasets/org/ds:/data:ro", "hf://buckets/org/b:/output"].'
-		),
 	detach: z
 		.boolean()
 		.optional()
@@ -277,13 +277,6 @@ export const uvArgsSchema = submissionArgsSchema.safeExtend({
 		.describe('Secrets as key-value pairs. Use HF_TOKEN=$HF_TOKEN to include your token'),
 	timeout: z.string().optional().default('30m').describe('Max duration'),
 	scheduling_timeout: schedulingTimeoutArgSchema,
-	volumes: z
-		.array(z.string())
-		.optional()
-		.describe(
-			'Volume mounts using hf:// URLs. Format: hf://TYPE/OWNER/NAME[/PATH]:/MOUNT_PATH[:ro|:rw]. ' +
-				'TYPE is models, datasets, spaces, or buckets.'
-		),
 	detach: z
 		.boolean()
 		.optional()

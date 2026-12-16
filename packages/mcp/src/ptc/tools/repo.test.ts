@@ -93,6 +93,23 @@ describe('hf_repo_info', () => {
 		expect(result.structured.items).toMatchObject([projected]);
 	});
 
+	it('requests and projects Git hash and storage formats for repositories only', async () => {
+		const legacy = { hashAlgorithm: 'sha1', storageVersion: 1 };
+		const current = { hashAlgorithm: 'sha256', storageVersion: 2 };
+		const fetch = mockFetch((url) => Response.json(url.pathname.startsWith('/api/models/') ? legacy : current));
+		const fields = ['hashAlgorithm', 'storageVersion'];
+		const result = await call(
+			'hf_repo_info',
+			{ repos: ['hf://models/org/m', 'hf://datasets/org/d', 'hf://spaces/org/s', 'hf://buckets/org/b'], fields },
+			{ fetch }
+		);
+		expect(requested(fetch).map((url) => url.searchParams.getAll('expand'))).toEqual([fields, fields, fields, []]);
+		const items = result.structured.items as Record<string, unknown>[];
+		expect(items).toMatchObject([legacy, current, current, { kind: 'bucket' }]);
+		expect(items[3]).not.toHaveProperty('hashAlgorithm');
+		expect(items[3]).not.toHaveProperty('storageVersion');
+	});
+
 	it('reports visibility for every repository kind and maps the legacy private field', async () => {
 		const fetch = mockFetch((url) => {
 			const keys = url.searchParams.getAll('expand');
@@ -864,6 +881,14 @@ describe('hf_repo_list_files', () => {
 });
 
 describe('hf_repo_paths_info', () => {
+	it('reports Xet files without LFS metadata and preserves SHA-256 object IDs', async () => {
+		const oid = 'a'.repeat(64);
+		const path = 'weights.safetensors';
+		const fetch = mockFetch(() => Response.json([{ type: 'file', path, size: 42, oid, xetHash: 'b'.repeat(64) }]));
+		const result = await call('hf_repo_paths_info', { repo: 'o/m', paths: [path] }, { fetch });
+		expect(result.structured.items).toMatchObject([{ path, oid, size: 42, xet: true, lfs: false }]);
+	});
+
 	it('reports missing paths and folder sizes', async () => {
 		const fetch = mockFetch((url, init) => {
 			if (url.pathname === '/api/models/o/m/paths-info/main') {

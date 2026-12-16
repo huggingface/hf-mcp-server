@@ -18,6 +18,7 @@ const HF_VOLUME_TYPES: Record<string, JobVolumeType> = {
 	datasets: 'dataset',
 	spaces: 'space',
 	buckets: 'bucket',
+	'container-creds': 'container-creds',
 };
 const SINGULAR_VOLUME_TYPES = new Set(['model', 'dataset', 'space', 'bucket']);
 const CONVERT_REVISION_ALIASES: Record<string, string> = {
@@ -203,7 +204,7 @@ function invalidVolume(rawSpec: string, message: string): Error {
 	return new Error(`Invalid volume "${rawSpec}". ${message} ${VOLUME_FORMAT_HELP}`);
 }
 
-function parseVolume(rawSpec: string): JobVolume {
+function parseVolume(rawSpec: string, allowContainerCreds: boolean): JobVolume {
 	let spec = rawSpec;
 	let explicitReadOnly: boolean | undefined;
 
@@ -276,6 +277,16 @@ function parseVolume(rawSpec: string): JobVolume {
 		throw invalidVolume(rawSpec, 'Hub source must include a valid OWNER/NAME.');
 	}
 
+	if (type === 'container-creds') {
+		if (!allowContainerCreds) {
+			throw invalidVolume(rawSpec, 'Container credentials are only supported for Jobs, not sandboxes.');
+		}
+		if (atIndex >= 0 || locationSegments.length !== 2) {
+			throw invalidVolume(rawSpec, 'Container credentials require a single OWNER/NAME without a revision or subpath.');
+		}
+		return { type, source: `${owner}/${repoName}`, mountPath, readOnly: explicitReadOnly ?? true };
+	}
+
 	let revision: string | undefined;
 	if (atIndex >= 0) {
 		if (type === 'bucket') {
@@ -316,7 +327,7 @@ function parseVolume(rawSpec: string): JobVolume {
 	if (type !== 'bucket' && explicitReadOnly === false) {
 		throw invalidVolume(
 			rawSpec,
-			`Volumes of type "${type}" are read-only; only hf://buckets/... volumes support ":rw" (use forwardHfToken with HfApi to upload to a ${type} repository).`
+			`Volumes of type "${type}" are read-only; use hf://buckets/... for writable storage (use forwardHfToken with HfApi to upload to a ${type} repository).`
 		);
 	}
 	const readOnly = type === 'bucket' ? (explicitReadOnly ?? false) : true;
@@ -346,12 +357,12 @@ function parseVolume(rawSpec: string): JobVolume {
 /**
  * Parse hf:// volume mount strings into the Jobs API payload shape.
  */
-export function parseVolumes(volumes?: string[]): JobVolume[] | undefined {
+export function parseVolumes(volumes?: string[], { allowContainerCreds = false } = {}): JobVolume[] | undefined {
 	if (!volumes || volumes.length === 0) {
 		return undefined;
 	}
 
-	const parsed = volumes.map(parseVolume);
+	const parsed = volumes.map((spec) => parseVolume(spec, allowContainerCreds));
 	const seenMountPaths = new Set<string>();
 	for (const volume of parsed) {
 		const normalized = posix.normalize(volume.mountPath).replace(/\/+$/, '') || '/';
@@ -429,7 +440,7 @@ export function createJobSpec(args: {
 		args.schedulingTimeout !== undefined ? parseSchedulingTimeout(args.schedulingTimeout) : undefined;
 	const environment = transformEnvMap(args.env, args.hfToken) || {};
 	const secrets = transformEnvMap(args.secrets, args.hfToken) || {};
-	const volumes = parseVolumes(args.volumes);
+	const volumes = parseVolumes(args.volumes, { allowContainerCreds: true });
 
 	const spec: JobSpec = {
 		...imageSource,

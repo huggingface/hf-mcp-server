@@ -218,6 +218,9 @@ describe('hf_sandbox_create', () => {
 
 	it('validates lifetime and volumes before creating a job', async () => {
 		await expect(call('hf_sandbox_create', { lifetime: '48h' })).rejects.toMatchObject({ code: 'INVALID_ARGUMENT' });
+		await expect(
+			call('hf_sandbox_create', { volumes: ['hf://container-creds/org/builder:/docker:rw'] })
+		).rejects.toMatchObject({ code: 'INVALID_ARGUMENT' });
 		await expect(call('hf_sandbox_create', { volumes: ['org/ds:/data'] })).rejects.toMatchObject({
 			code: 'INVALID_ARGUMENT',
 		});

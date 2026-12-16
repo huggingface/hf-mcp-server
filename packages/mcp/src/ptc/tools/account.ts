@@ -6,6 +6,7 @@ import { PtcError, ptcHttpError, toPtcError } from '../core/errors.js';
 import { hubFetch } from '../core/hub-http.js';
 import { fileItem, itemSchema, parseRef, refSchema, repoItem, repoUri, type RepoKind } from '../core/refs.js';
 import { CreateRepoTool, type CreateRepoHardwareResult } from '../../create-repo.js';
+import { PARENT_COMMIT_PATTERN } from '../../hf-fs-write-contract.js';
 import { HfApiError } from '../../hf-api-call.js';
 import { createHfWhoamiOutput, hfWhoamiResponseSchema } from '../../whoami/index.js';
 import { ptcWhoamiOutputSchema, signedOutPtcWhoamiOutput, toPtcWhoamiOutput } from '../../whoami/ptc-output.js';
@@ -239,9 +240,9 @@ const writeInput = z
 		description: z.string().max(10_000).optional().describe('Commit or pull request description.'),
 		parentCommit: z
 			.string()
-			.regex(/^[0-9a-f]{40}$/)
+			.regex(PARENT_COMMIT_PATTERN, 'Expected a full Git commit SHA (40 or 64 hex characters).')
 			.optional()
-			.describe('Fail if the branch head moved past this commit SHA (optimistic concurrency).'),
+			.describe('Fail if the branch head moved past this commit SHA (40 or 64 hex characters).'),
 	})
 	.strict();
 
