@@ -156,6 +156,81 @@ describe('sandbox tool definitions', () => {
 });
 
 describe('hf_sandbox_create', () => {
+	it('lets callers poll the same sandbox for READY after the startup wait expires', async () => {
+		vi.useFakeTimers();
+		onTestFinished(() => {
+			vi.useRealTimers();
+		});
+		rpc.health.mockResolvedValue({ ok: false });
+
+		const pending = call('hf_sandbox_create', { name: 'slow-box' });
+		await vi.advanceTimersByTimeAsync(25_000);
+		const created = await pending;
+		expect(created).toMatchObject({ id: HANDLE, state: 'STARTING', ready: false });
+
+		const args = { sandbox: created.id };
+		expect(await call('hf_sandbox_status', args)).toMatchObject({
+			stage: 'RUNNING',
+			state: 'STARTING',
+			healthy: false,
+		});
+		rpc.health.mockResolvedValue({ ok: true });
+		expect(await call('hf_sandbox_status', args)).toMatchObject({ state: 'READY', message: null, healthy: true });
+		expect(jobs.runJob).toHaveBeenCalledOnce();
+	});
+
+	it.each([
+		['SCHEDULING', 'STARTING'],
+		['ERROR', 'FAILED'],
+		['CANCELED', 'STOPPED'],
+		['COMPLETED', 'STOPPED'],
+		['DELETED', 'STOPPED'],
+	] as const)('checks the job after timeout and agrees with status for %s', async (stage, state) => {
+		vi.useFakeTimers();
+		onTestFinished(() => {
+			vi.useRealTimers();
+		});
+		rpc.health.mockRejectedValue(new Error('Sandbox RPC /health failed with 503: secret'));
+		jobs.getJob.mockResolvedValue(jobInfo({ status: { stage, message: `diagnostic ${TOKEN}` } }));
+		const pending = call('hf_sandbox_create', {});
+		await vi.advanceTimersByTimeAsync(25_000);
+		const created = await pending;
+		expect(created).toMatchObject({ id: HANDLE, state, ready: false });
+		expect(created.message).toBeTruthy();
+		expect(JSON.stringify(created)).not.toContain('secret');
+		if (stage === 'ERROR') expect(created.message).toBe('diagnostic <redacted>');
+		rpc.health.mockClear().mockResolvedValue({ ok: true });
+		const status = await call('hf_sandbox_status', { sandbox: created.id });
+		expect(status).toMatchObject({ state, stage, message: created.message, healthy: false });
+		expect(status).not.toHaveProperty('ready');
+		expect(rpc.health).not.toHaveBeenCalled();
+		expect(rpc.listProcesses).not.toHaveBeenCalled();
+	});
+
+	it('keeps the handle if a transient job lookup fails after submission', async () => {
+		vi.useFakeTimers();
+		onTestFinished(() => {
+			vi.useRealTimers();
+		});
+		rpc.health.mockResolvedValue({ ok: false });
+		jobs.getJob.mockRejectedValue(new Error('gateway unavailable'));
+		const pending = call('hf_sandbox_create', {});
+		await vi.advanceTimersByTimeAsync(25_000);
+		expect(await pending).toMatchObject({ id: HANDLE, state: 'STARTING', ready: false });
+		expect(jobs.runJob).toHaveBeenCalledOnce();
+	});
+
+	it('stops on health authorization failure without exposing the response body', async () => {
+		rpc.health.mockRejectedValue(new Error('Sandbox RPC /health failed with 403: secret'));
+		const created = await call('hf_sandbox_create', {});
+		expect(created).toMatchObject({ id: HANDLE, state: 'FAILED', ready: false });
+		expect(created.message).toContain('403');
+		expect(rpc.health).toHaveBeenCalledOnce();
+		const status = await call('hf_sandbox_status', { sandbox: created.id });
+		expect(status).toMatchObject({ state: 'FAILED', message: created.message, healthy: false });
+		expect(JSON.stringify(status)).not.toContain('secret');
+	});
+
 	it('builds the job spec from structured params and returns the handle with hf:// volumes', async () => {
 		const progress = vi.fn();
 		const out = await call(
@@ -181,6 +256,8 @@ describe('hf_sandbox_create', () => {
 			id: HANDLE,
 			name: 'my-box',
 			url: `https://huggingface.co/jobs/evalstate/${JOB_ID}`,
+			state: 'READY',
+			message: null,
 			ready: true,
 			hfTokenForwarded: true,
 		});
@@ -245,6 +322,8 @@ describe('hf_sandbox_status / terminate', () => {
 			id: HANDLE,
 			name: 'calm-harbor',
 			stage: 'RUNNING',
+			state: 'READY',
+			message: null,
 			healthy: true,
 			healthError: null,
 			idleLifetimeSeconds: 3600,
@@ -301,7 +380,7 @@ describe('hf_sandbox_status / terminate', () => {
 	it('reports an unhealthy server without leaking the upstream body', async () => {
 		rpc.health.mockRejectedValue(new Error('Sandbox RPC /health failed with 503: {"secret":"body"}'));
 		const out = await call('hf_sandbox_status', { sandbox: HANDLE });
-		expect(out.healthy).toBe(false);
+		expect(out).toMatchObject({ state: 'STARTING', healthy: false });
 		expect(String(out.healthError)).toContain('503');
 		expect(String(out.healthError)).not.toContain('secret');
 		expect(out.processes).toMatchObject({ returnedCount: 0, completeness: { available: false } });

@@ -281,7 +281,7 @@ describe('HfSandboxTool', () => {
 		);
 	});
 
-	it('returns a startup message if create health is not ready within 10 seconds', async () => {
+	it('returns a startup message if create health is not ready within 25 seconds', async () => {
 		vi.useFakeTimers();
 		try {
 			const rpcClient = createRpcClient();
@@ -289,12 +289,12 @@ describe('HfSandboxTool', () => {
 			const tool = new HfSandboxTool('hf-token', true, 'evalstate', createJobsClient(), rpcClient);
 
 			const pending = tool.run({ cmd: 'create', args: ['--name', 'steady-bridge'] });
-			await vi.advanceTimersByTimeAsync(10_000);
+			await vi.advanceTimersByTimeAsync(25_000);
 			const result = (await pending) as SandboxCreateResult;
 
 			expect(result.handle).toBe(HANDLE);
-			expect(result.message).toMatch(/may still be starting/);
-			expect(rpcClient.health).toHaveBeenCalledTimes(20);
+			expect(result.message).toMatch(/25 seconds/);
+			expect(rpcClient.health).toHaveBeenCalledTimes(50);
 		} finally {
 			vi.useRealTimers();
 		}
@@ -689,6 +689,7 @@ describe('sandbox markdown formatting', () => {
 	it('renders sandbox lifecycle results as terse markdown instead of JSON fences', () => {
 		const createMarkdown = formatSandboxMarkdown({
 			op: 'create',
+			state: 'READY',
 			handle: HANDLE,
 			name: 'steady-bridge',
 			namespace: 'evalstate',
@@ -703,6 +704,7 @@ describe('sandbox markdown formatting', () => {
 
 		const statusMarkdown = formatSandboxMarkdown({
 			op: 'status',
+			state: 'READY',
 			handle: HANDLE,
 			namespace: 'evalstate',
 			job_id: '6a2bfe87871c005b5352b2d1',

@@ -98,7 +98,7 @@ the reference the caller passed). When a remote tool (a Space) runs but reports 
 carries `isError` with its output.
 
 The `outputSchema` listed in `tools/list` is a compact, open form of each tool's output: types,
-enums and constants, records typed one level deep, without field docs or validation limits. Results
+enums and constants, records typed one level deep, with field descriptions but no validation limits. Results
 always contain the full record, so fields beyond the advertised shape (e.g. `safetensors`, `config`)
 are still present.
 
@@ -124,6 +124,41 @@ Default payloads are trimmed. Search results leave out `tags` unless `fields` as
 `hf_repo_info` returns `chatTemplate` and the `spaces` list only when they are named in `fields`.
 Listing outputs carry `completeness` but no `source`, `truncation` or `mode`. `hf_papers_search`
 has no continuation, so its `nextCursor` is always null.
+
+## Sandbox readiness
+
+`hf_sandbox_create` and `hf_sandbox_status` return the same `id`, `state` and `message` fields.
+Use `state` to decide what to do next:
+
+| State      | Next step                                                                                          |
+| ---------- | -------------------------------------------------------------------------------------------------- |
+| `STARTING` | Waiting for hardware or a responsive server. Poll status with the same ID, a delay and a deadline. |
+| `READY`    | Run commands or access files.                                                                      |
+| `FAILED`   | Stop and inspect `message` for a job or startup error.                                             |
+| `STOPPED`  | Stop. The job completed, was canceled or was deleted.                                              |
+
+For example, with Python wrappers that return dictionaries:
+
+```python
+import asyncio
+import time
+
+sandbox = await hf_sandbox_create()
+deadline = time.monotonic() + 120
+while sandbox["state"] == "STARTING":
+    if time.monotonic() >= deadline:
+        raise TimeoutError(sandbox["id"])
+    await asyncio.sleep(2)
+    sandbox = await hf_sandbox_status(sandbox=sandbox["id"])
+if sandbox["state"] != "READY":
+    raise RuntimeError(sandbox["message"])
+await hf_sandbox_exec(sandbox=sandbox["id"], command="echo hello")
+```
+
+Do not create another sandbox while waiting. A job can be `RUNNING` while the server is
+unresponsive, so `stage` is diagnostic only. If your deadline expires, inspect the job or
+terminate it to avoid ongoing charges. The [deprecated booleans](deprecations.md)
+`hf_sandbox_create.ready` and `hf_sandbox_status.healthy` both mean `state == "READY"`.
 
 ## Metrics
 

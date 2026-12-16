@@ -185,6 +185,16 @@ describe('advertised output schemas', () => {
 		expect((repo.chatTemplate as Json).description).toMatch(/only when requested in fields/i);
 		expect(field('hf_models_search', 'items', '[]', 'numParameters').description).toMatch(/GGUF/);
 		expect(field('hf_hub_lookup', 'numByKind').description).toBeDefined();
+		for (const [name, legacy] of [
+			['hf_sandbox_create', 'ready'],
+			['hf_sandbox_status', 'healthy'],
+		] as const) {
+			expect(field(name, 'state').enum).toEqual(['STARTING', 'READY', 'FAILED', 'STOPPED']);
+			expect(field(name, legacy)).toMatchObject({
+				deprecated: true,
+				description: 'Deprecated: use state == "READY".',
+			});
+		}
 
 		const sent = JSON.stringify(PTC_TOOLS.map(advertised));
 		for (const boilerplate of [
