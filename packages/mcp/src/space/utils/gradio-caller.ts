@@ -6,6 +6,7 @@ import type {
 	RequestOptions,
 	Transport,
 } from '@modelcontextprotocol/client';
+import { SpaceHttpError } from './space-http.js';
 import { logger } from '../../logger.js';
 import { fetchWithProfile, NETWORK_FETCH_PROFILES } from '../../network/fetch-profile.js';
 import { createGradioMcpPolicy, parseAndValidateUrl } from '../../network/url-policy.js';
@@ -128,6 +129,7 @@ export async function callGradioToolWithHeaders(
 		options.onHeaders?.(headers);
 	};
 
+	let legacyMcpUrl: URL | undefined;
 	const captureHeadersFetch: StreamableHTTPClientTransportOptions['fetch'] = async (url, init) => {
 		const method = init?.method ?? 'GET';
 		let requestSummary: {
@@ -156,18 +158,41 @@ export async function callGradioToolWithHeaders(
 				requestSummary = null;
 			}
 		}
+		const isMcpEndpoint = url.toString() === validatedMcpUrl.href;
+		let target = isMcpEndpoint && legacyMcpUrl ? legacyMcpUrl.href : url.toString();
 		logger.trace('[gradio] upstream fetch', {
 			method,
-			url: url.toString(),
+			url: target,
 			hasBody: Boolean(init?.body),
 			requestSummary,
 		});
-		const { response } = await fetchWithProfile(url.toString(), mcpRequestProfile, {
-			requestInit: init,
-		});
+		let { response } = await fetchWithProfile(target, mcpRequestProfile, { requestInit: init });
+
+		// Gradio 5.32–5.38 mounted Streamable HTTP at /mcp/http/. Only retry the handshake,
+		// never a tools/call (including when GRADIO_SKIP_INITIALIZE is set).
+		if (
+			isMcpEndpoint &&
+			!legacyMcpUrl &&
+			/^\/gradio_api\/mcp\/?$/.test(validatedMcpUrl.pathname) &&
+			requestSummary?.method === 'initialize' &&
+			!requestSummary.isBatch &&
+			(response.status === 404 || response.status === 405)
+		) {
+			await response.body?.cancel();
+			callSignal?.throwIfAborted();
+			legacyMcpUrl = new URL(validatedMcpUrl);
+			legacyMcpUrl.pathname = '/gradio_api/mcp/http/';
+			target = legacyMcpUrl.href;
+			logger.trace('[gradio] trying legacy Streamable HTTP endpoint', { url: target });
+			({ response } = await fetchWithProfile(target, mcpRequestProfile, { requestInit: init }));
+			if (response.status === 404 || response.status === 405) {
+				await response.body?.cancel();
+				throw new SpaceHttpError(response.status, 'No compatible Gradio Streamable HTTP endpoint');
+			}
+		}
 		logger.trace('[gradio] upstream response', {
 			method,
-			url: url.toString(),
+			url: target,
 			status: response.status,
 			contentType: response.headers.get('content-type') ?? null,
 			mcpSessionId: response.headers.get('mcp-session-id') ?? null,

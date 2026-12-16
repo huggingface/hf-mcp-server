@@ -743,6 +743,12 @@ async function spaceInvoke(input: z.output<typeof invokeInput>, ctx: PtcContext)
 				true
 			);
 		}
+		if (error instanceof SpaceHttpError && (error.status === 404 || error.status === 405)) {
+			throw new PtcError(
+				'UNSUPPORTED',
+				`Space ${info.item.id} tool ${truncate(tool.name, 120)}: no compatible Streamable HTTP endpoint (HTTP ${String(error.status)}).`
+			);
+		}
 		// Name the Space and tool: the generic fallback would name hf_space_invoke itself.
 		throw toPtcError(spaceHttpError(error), `Space ${info.item.id} tool ${truncate(tool.name, 120)}`);
 	}

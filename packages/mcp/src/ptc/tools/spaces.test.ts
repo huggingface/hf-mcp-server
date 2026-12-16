@@ -1,4 +1,5 @@
 import { afterEach, describe, expect, it, vi } from 'vitest';
+import { SpaceHttpError } from '../../space/utils/space-http.js';
 import type * as SpaceHttpModule from '../../space/utils/space-http.js';
 import { callPtcTool, type PtcTool } from '../core/tool.js';
 import { SPACES_TOOLS } from './spaces.js';
@@ -211,6 +212,22 @@ describe('hf_space_invoke', () => {
 		await expect(
 			callPtcTool(tool('hf_space_invoke'), { space: 'acme/painter', tool: 'nope' }, { fetch })
 		).rejects.toThrow(/painter_generate/);
+	});
+
+	it('reports unsupported MCP endpoints separately from missing tools', async () => {
+		const fetch = hubFetchMock(SPACE);
+		schemaMock.mockResolvedValue(TOOLS);
+		callMock.mockRejectedValueOnce(new SpaceHttpError(404, 'No compatible MCP endpoint'));
+		await expect(
+			callPtcTool(
+				tool('hf_space_invoke'),
+				{ space: 'acme/painter', tool: 'painter_generate', arguments: { prompt: 'cat' } },
+				{ fetch }
+			)
+		).rejects.toMatchObject({
+			code: 'UNSUPPORTED',
+			message: expect.stringContaining('Space acme/painter tool painter_generate') as string,
+		});
 	});
 
 	it('returns Space tool errors as isError results', async () => {
