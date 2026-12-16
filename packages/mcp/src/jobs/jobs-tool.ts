@@ -395,9 +395,10 @@ Attach Hub repositories or buckets into the job container with \`hf://\` volume 
 
 Format: \`hf://[TYPE/]OWNER/NAME[/PATH]:/MOUNT_PATH[:ro|:rw]\`
 
-- \`TYPE\` is one of \`models\`, \`datasets\`, \`spaces\`, or \`buckets\`; omitted type defaults to models.
+- \`TYPE\` is one of \`models\`, \`datasets\`, \`spaces\`, \`buckets\`, or \`container-creds\`; omitted type defaults to models.
 - \`OWNER/NAME\` source IDs are required.
-- \`:ro\` and \`:rw\` are optional; backend defaults are preserved when omitted.
+- Repositories are read-only; buckets default to \`:rw\`.
+- For Jobs and schedules, \`hf://container-creds/OWNER/NAME:/docker\` mounts a Docker config.json for one cr.hf.co container repository. No subpath or revision. Pull only by default; append \`:rw\` to grant push access. Only use with trusted code. No HF_TOKEN forwarding is needed.
 
 Example:
 \`\`\`json

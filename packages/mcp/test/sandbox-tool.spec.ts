@@ -300,6 +300,18 @@ describe('HfSandboxTool', () => {
 		}
 	});
 
+	it('rejects container credentials before creating the sandbox job', async () => {
+		const jobsClient = createJobsClient();
+		const tool = new HfSandboxTool('hf-token', true, 'evalstate', jobsClient, createRpcClient());
+		await expect(
+			tool.run({
+				cmd: 'create',
+				args: ['--name', 'steady-bridge', '--volume', 'hf://container-creds/org/builder:/docker'],
+			})
+		).rejects.toThrow(/only supported for Jobs/);
+		expect(jobsClient.runJob).not.toHaveBeenCalled();
+	});
+
 	it('supports bucket convenience args for read-write mounts', async () => {
 		const jobsClient = createJobsClient();
 		const tool = new HfSandboxTool('hf-token', true, 'evalstate', jobsClient, createRpcClient());

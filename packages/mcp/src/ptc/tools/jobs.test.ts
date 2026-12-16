@@ -392,6 +392,71 @@ describe('hf_job_run', () => {
 	});
 });
 
+describe('container credentials', () => {
+	const mount = 'hf://container-creds/org/builder:/docker';
+	const volume = { type: 'container-creds', source: 'org/builder', mountPath: '/docker' };
+
+	it('defaults to pull and grants push only with :rw, without forwarding the caller token', async () => {
+		const { fetch, calls } = router([
+			{ method: 'POST', path: '/api/jobs/alice', body: job() },
+			{ method: 'POST', path: '/api/scheduled-jobs/alice', body: scheduled() },
+		]);
+		const ctx = { ...ctxBase, fetch };
+		await callPtcTool(tool('hf_job_run'), { command: ['pull'], volumes: [mount] }, ctx);
+		await callPtcTool(
+			tool('hf_job_schedule'),
+			{ schedule: '@daily', command: ['push'], volumes: [`${mount}:rw`] },
+			ctx
+		);
+		expect(calls[0]?.body).toMatchObject({ volumes: [{ ...volume, readOnly: true }] });
+		expect(calls[1]?.body).toMatchObject({ jobSpec: { volumes: [{ ...volume, readOnly: false }] } });
+		expect(JSON.stringify(calls)).not.toContain(TOKEN);
+	});
+
+	it('requires authentication and surfaces Hub access denials for push credentials', async () => {
+		const { fetch, calls } = router([{ method: 'POST', path: '/api/jobs/alice', status: 403 }]);
+		const input = { command: ['push'], volumes: [`${mount}:rw`] };
+		await expect(callPtcTool(tool('hf_job_run'), input, { fetch })).rejects.toMatchObject({ code: 'AUTH_REQUIRED' });
+		await expect(callPtcTool(tool('hf_job_run'), input, { ...ctxBase, fetch })).rejects.toMatchObject({
+			code: 'FORBIDDEN',
+		});
+		expect(calls).toHaveLength(1);
+	});
+
+	it.each(['org', 'org/*', 'org/builder@main', 'org/builder/sub'])(
+		'rejects invalid scope %s before submission',
+		async (source) => {
+			const { fetch } = router([]);
+			await expect(
+				callPtcTool(
+					tool('hf_job_run'),
+					{ command: ['pull'], volumes: [`hf://container-creds/${source}:/docker`] },
+					{ ...ctxBase, fetch }
+				)
+			).rejects.toMatchObject({ code: 'INVALID_ARGUMENT' });
+			expect(fetch).not.toHaveBeenCalled();
+		}
+	);
+
+	it('lists and inspects schedules with credential volumes, returning only mount metadata', async () => {
+		const entry = { ...volume, readOnly: false, configuredByUserId: 'creator-id' };
+		const schedule = scheduled({ jobSpec: { ...scheduled().jobSpec, volumes: [entry] } });
+		const { fetch } = router([
+			{ path: '/api/scheduled-jobs/alice', body: [schedule] },
+			{ path: '/api/scheduled-jobs/alice/sch1', body: schedule },
+		]);
+		const ctx = { ...ctxBase, fetch };
+		const list = await callPtcTool(tool('hf_jobs_list'), { kind: 'scheduled' }, ctx);
+		const get = await callPtcTool(tool('hf_job_get'), { kind: 'scheduled', job: 'sch1' }, ctx);
+		const expected = {
+			jobSpec: { volumes: [{ kind: 'container-creds', source: 'org/builder', mountPath: '/docker', readOnly: false }] },
+		};
+		expect(list.structured.items).toMatchObject([expected]);
+		expect(get.structured.scheduledJob).toMatchObject(expected);
+		expect(JSON.stringify([list.structured, get.structured])).not.toContain('creator-id');
+	});
+});
+
 describe('hf_job_schedule', () => {
 	it('posts schedule, suspend, concurrency and the job spec', async () => {
 		const { fetch, calls } = router([{ method: 'POST', path: '/api/scheduled-jobs/alice', body: scheduled() }]);

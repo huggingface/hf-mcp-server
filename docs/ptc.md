@@ -70,6 +70,11 @@ Other identifiers round-trip too:
 - **Discussions:** `hf_discussion_get.discussion` accepts the record `id` (`owner/name#N`) or the discussion
   URL without a separate `num`; a repository plus `num` still works (`repo` is accepted for it).
 - **Jobs:** the `kind` argument accepts the record kind (`job`, `scheduled_job`; `scheduled` also works).
+  In `hf_job_run` and `hf_job_schedule`, `volumes: ["hf://container-creds/OWNER/NAME:/docker"]`
+  mounts `/docker/config.json` for one `cr.hf.co` repository (no revision or subpath). Set
+  `DOCKER_CONFIG=/docker` for Docker clients. The credential allows pulls by default; append `:rw`
+  to the mount to allow pushes. Only grant this access to trusted code. The Hub checks the caller's
+  repository permissions; `forwardHfToken` is not required. Sandboxes do not support this mount.
 - **Docs:** `hf_docs_read` accepts the unversioned page `url` that `hf_docs_search` returns and reads
   the current version. An explicit version or language (`.../v4.57.0/en/quicktour`) reads that page
   when the Hub serves it, and otherwise fails with a pointer to the current version.

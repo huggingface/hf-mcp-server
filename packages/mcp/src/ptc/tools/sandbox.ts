@@ -270,6 +270,9 @@ const volumeSchema = z
 	.strict();
 
 function volumeRecord(volume: JobVolume): z.input<typeof volumeSchema> {
+	if (volume.type === 'container-creds') {
+		throw new PtcError('UPSTREAM_RESPONSE', 'Unexpected container credentials in sandbox volumes.');
+	}
 	const path = volume.path ?? '';
 	return {
 		kind: volume.type,

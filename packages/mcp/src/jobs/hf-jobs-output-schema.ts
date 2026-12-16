@@ -1,4 +1,5 @@
 import { z } from 'zod';
+import { JOB_VOLUME_TYPES } from './types.js';
 
 export const HF_JOBS_OPERATIONS = [
 	'run',
@@ -31,7 +32,7 @@ const jobStatusSchema = z.strictObject({
 });
 
 const volumeSchema = z.strictObject({
-	type: z.enum(['bucket', 'model', 'dataset', 'space']),
+	type: z.enum(JOB_VOLUME_TYPES),
 	source: z.string(),
 	mount_path: z.string(),
 	revision: z.string().optional(),
