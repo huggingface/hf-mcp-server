@@ -85,10 +85,12 @@ replayed with other arguments; set `PTC_CURSOR_SECRET` to make it unforgeable), 
 blocked pagination stopped the tool (`row_sort_cursor`, `page_budget`, `ranking_window`, `owner_fanout_cap`,
 `items_cap`, `text_budget`), an optional `hint`, and per-tool extras such as `total`. Reads continue with
 `nextOffset`.
-An invalid cursor fails with `INVALID_CURSOR`: repeat the call without `cursor`. Failures set `isError` and carry
-`_meta["huggingface.co/ptc-error"] = { code, retryable }`. Messages are sanitized: upstream response
-bodies and credentials are not included (a message may echo the reference the caller passed). When a
-remote tool (a Space) runs but reports failure, the result carries `isError` with its output.
+An invalid cursor fails with `INVALID_CURSOR`: repeat the call without `cursor`. Tool-level failures set
+`isError` and carry `_meta["huggingface.co/ptc-error"] = { code, retryable }`. For `hf_repo_info`, check
+`errorCount` and `items[].error`: individual lookup failures do not set `isError`, even if every lookup fails.
+Messages are sanitized: upstream response bodies and credentials are not included (a message may echo
+the reference the caller passed). When a remote tool (a Space) runs but reports failure, the result
+carries `isError` with its output.
 
 The `outputSchema` listed in `tools/list` is a compact, open form of each tool's output: types,
 enums and constants, records typed one level deep, without field docs or validation limits. Results
