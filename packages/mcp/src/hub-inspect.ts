@@ -201,7 +201,8 @@ export class HubInspectTool {
 		}
 		const extra = info as Partial<SpaceExtra>;
 		if (extra.author) lines.push(`- **Author:** ${extra.author}`);
-		if (info.private) lines.push('- **Visibility:** Private');
+		// The Hub sets `private` for both private and protected Spaces.
+		if (info.private) lines.push('- **Visibility:** Private/Protected');
 		if (info.sdk) lines.push(`- **SDK:** ${info.sdk}`);
 		const runtime = extra.runtime;
 		if (runtime?.stage) lines.push(`- **Runtime Stage:** ${runtime.stage}`);
@@ -215,7 +216,10 @@ export class HubInspectTool {
 			if (hwLabel) lines.push(`- **Hardware:** ${hwLabel}`);
 		}
 		if (runtime?.errorMessage) lines.push(`- **Runtime Error:** ${escapeMarkdown(runtime.errorMessage)}`);
-		if (extra.subdomain) lines.push(`- **App URL:** https://${extra.subdomain}.hf.space`);
+		if (extra.subdomain) {
+			const domain = info.sdk === 'static' ? 'static.hf.space' : 'hf.space';
+			lines.push(`- **App URL:** https://${extra.subdomain}.${domain}`);
+		}
 		lines.push(`- **Likes:** ${info.likes}`);
 		lines.push(`- **Updated:** ${formatDate(info.updatedAt)}`);
 		const tags = Array.isArray(extra.tags) ? extra.tags : undefined;
