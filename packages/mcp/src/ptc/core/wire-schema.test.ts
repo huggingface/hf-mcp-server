@@ -185,6 +185,11 @@ describe('advertised output schemas', () => {
 		expect((repo.chatTemplate as Json).description).toMatch(/only when requested in fields/i);
 		expect(field('hf_models_search', 'items', '[]', 'numParameters').description).toMatch(/GGUF/);
 		expect(field('hf_hub_lookup', 'numByKind').description).toBeDefined();
+		expect(field('hf_sandbox_status', 'ready').type).toBe('boolean');
+		expect(field('hf_sandbox_status', 'healthy')).toMatchObject({
+			deprecated: true,
+			description: 'Deprecated alias for ready.',
+		});
 
 		const sent = JSON.stringify(PTC_TOOLS.map(advertised));
 		for (const boilerplate of [

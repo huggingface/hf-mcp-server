@@ -91,7 +91,7 @@ bodies and credentials are not included (a message may echo the reference the ca
 remote tool (a Space) runs but reports failure, the result carries `isError` with its output.
 
 The `outputSchema` listed in `tools/list` is a compact, open form of each tool's output: types,
-enums and constants, records typed one level deep, without field docs or validation limits. Results
+enums and constants, records typed one level deep, with field descriptions but no validation limits. Results
 always contain the full record, so fields beyond the advertised shape (e.g. `safetensors`, `config`)
 are still present.
 
@@ -117,6 +117,15 @@ Default payloads are trimmed. Search results leave out `tags` unless `fields` as
 `hf_repo_info` returns `chatTemplate` and the `spaces` list only when they are named in `fields`.
 Listing outputs carry `completeness` but no `source`, `truncation` or `mode`. `hf_papers_search`
 has no continuation, so its `nextCursor` is always null.
+
+## Sandbox readiness
+
+`hf_sandbox_create` can return before the server is ready. If `ready` is false, pass the returned
+`id` as `sandbox` to `hf_sandbox_status`. Poll with a delay and a deadline until `ready` is true
+before running commands or accessing files. Stop if the job reaches a terminal stage. `RUNNING`
+alone does not mean the server is ready. Do not create another sandbox while waiting.
+
+`hf_sandbox_status.healthy` is a [deprecated alias](deprecations.md) for `ready`.
 
 ## Metrics
 

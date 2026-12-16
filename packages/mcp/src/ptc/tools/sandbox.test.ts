@@ -156,6 +156,25 @@ describe('sandbox tool definitions', () => {
 });
 
 describe('hf_sandbox_create', () => {
+	it('lets callers poll the same sandbox for ready after the startup wait expires', async () => {
+		vi.useFakeTimers();
+		onTestFinished(() => {
+			vi.useRealTimers();
+		});
+		rpc.health.mockResolvedValue({ ok: false });
+
+		const pending = call('hf_sandbox_create', { name: 'slow-box' });
+		await vi.advanceTimersByTimeAsync(25_000);
+		const created = await pending;
+		expect(created).toMatchObject({ id: HANDLE, ready: false });
+
+		const args = { sandbox: created.id };
+		expect(await call('hf_sandbox_status', args)).toMatchObject({ stage: 'RUNNING', ready: false, healthy: false });
+		rpc.health.mockResolvedValue({ ok: true });
+		expect(await call('hf_sandbox_status', args)).toMatchObject({ ready: true, healthy: true });
+		expect(jobs.runJob).toHaveBeenCalledOnce();
+	});
+
 	it('builds the job spec from structured params and returns the handle with hf:// volumes', async () => {
 		const progress = vi.fn();
 		const out = await call(
