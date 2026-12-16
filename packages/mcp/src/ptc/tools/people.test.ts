@@ -1077,9 +1077,10 @@ describe('people tools', () => {
 					},
 					{ hfToken: 'hf_x' }
 				);
-				await expect(get(authed.ctx, { discussion: 'a/b#1' })).rejects.toThrow(
-					/not found as a model, dataset or Space \(or not visible to this token\)/
-				);
+				await expect(get(authed.ctx, { discussion: 'a/b#1' })).rejects.toMatchObject({
+					code: 'NOT_FOUND',
+					message: 'a/b not found as a model, dataset or Space.',
+				});
 				// An explicit kind gets the same anonymous mapping as hf_repo_info.
 				const explicit = mockCtx({ '/api/datasets/a/b/discussions/1': anonMissing });
 				await expect(get(explicit.ctx, { discussion: 'hf://datasets/a/b#1' })).rejects.toMatchObject({
