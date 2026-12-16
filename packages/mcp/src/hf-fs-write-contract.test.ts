@@ -42,18 +42,20 @@ describe('parseHfFsWriteRequest', () => {
 		).toThrow('content is only valid with put');
 		expect(() =>
 			parseHfFsWriteRequest({
-				cmd: 'put',
-				args: ['hf://models/org/repo/file.txt', '--parent-commit', 'abc'],
-				content: 'hello',
-			})
-		).toThrow('40-character Git commit SHA');
-		expect(() =>
-			parseHfFsWriteRequest({
 				cmd: 'rm',
 				args: ['hf://models/org/repo/file.txt', '--base64'],
 			})
 		).toThrow('unexpected argument for rm: --base64');
 	});
+
+	it.each(['a'.repeat(39), 'a'.repeat(41), 'a'.repeat(63), 'a'.repeat(65), 'g'.repeat(64)])(
+		'rejects an invalid parent commit: %s',
+		(parent) => {
+			expect(() =>
+				parseHfFsWriteRequest({ cmd: 'rm', args: ['hf://models/org/repo/file.txt', '--parent-commit', parent] })
+			).toThrow('40 or 64 hex characters');
+		}
+	);
 
 	it.each(['--message', '--description', '--branch'])('rejects an empty value for %s', (option) => {
 		expect(() =>

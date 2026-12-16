@@ -605,6 +605,31 @@ describe('hf_repo_write_files', () => {
 		});
 	});
 
+	it.each([40, 64])('forwards a %i-character parent commit unchanged', async (length) => {
+		const parentCommit = 'aB12'.repeat(length / 4);
+		hub.commit.mockResolvedValue({ commit: { oid: 'abc', url: 'u' }, hookOutput: '' });
+		await callPtcTool(
+			tool('hf_repo_write_files'),
+			{ repo: 'alice/m', message: 'm', parentCommit, changes: [{ op: 'delete', path: 'old.txt' }] },
+			{ hfToken: TOKEN }
+		);
+		expect(hub.commit).toHaveBeenCalledWith(expect.objectContaining({ parentCommit }));
+	});
+
+	it.each(['a'.repeat(39), 'a'.repeat(41), 'a'.repeat(63), 'a'.repeat(65), 'g'.repeat(40)])(
+		'rejects an invalid parent commit before writing: %s',
+		async (parentCommit) => {
+			await expect(
+				callPtcTool(
+					tool('hf_repo_write_files'),
+					{ repo: 'alice/m', message: 'm', parentCommit, changes: [{ op: 'delete', path: 'old.txt' }] },
+					{ hfToken: TOKEN }
+				)
+			).rejects.toThrow('40 or 64 hex characters');
+			expect(hub.commit).not.toHaveBeenCalled();
+		}
+	);
+
 	it('PR file references round-trip to the PR ref (A6 regression)', async () => {
 		hub.commit.mockResolvedValue({
 			commit: { oid: 'abc', url: 'https://huggingface.co/alice/m/commit/abc' },

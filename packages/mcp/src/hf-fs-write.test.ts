@@ -184,6 +184,7 @@ describe('HfFsWriteTool', () => {
 	});
 
 	it('creates a pull request with commit metadata and concurrency protection', async () => {
+		const parentCommit = 'aB12'.repeat(16);
 		vi.mocked(uploadFile).mockResolvedValue({
 			...commitOutput,
 			pullRequestUrl: 'https://huggingface.co/org/repo/discussions/7',
@@ -199,7 +200,7 @@ describe('HfFsWriteTool', () => {
 				'--description',
 				'Why this change is useful',
 				'--parent-commit',
-				'0123456789abcdef0123456789abcdef01234567',
+				parentCommit,
 			],
 			content: 'hello',
 		});
@@ -209,7 +210,7 @@ describe('HfFsWriteTool', () => {
 				isPullRequest: true,
 				commitTitle: 'Propose README',
 				commitDescription: 'Why this change is useful',
-				parentCommit: '0123456789abcdef0123456789abcdef01234567',
+				parentCommit,
 			})
 		);
 		expect(result.pull_request_url).toBe('https://huggingface.co/org/repo/discussions/7');
