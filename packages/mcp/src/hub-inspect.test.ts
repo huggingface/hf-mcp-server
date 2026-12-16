@@ -1,5 +1,10 @@
-import { describe, expect, it } from 'vitest';
-import { HUB_REPO_DETAILS_TOOL_CONFIG } from './hub-inspect.js';
+import { describe, expect, it, vi } from 'vitest';
+import { spaceInfo } from '@huggingface/hub';
+import { HUB_REPO_DETAILS_TOOL_CONFIG, HubInspectTool } from './hub-inspect.js';
+
+vi.mock('@huggingface/hub', () => ({
+	spaceInfo: vi.fn(),
+}));
 
 describe('HUB_REPO_DETAILS_TOOL_CONFIG', () => {
 	it('defaults to overview and accepts dataset viewer operations', () => {
@@ -25,5 +30,50 @@ describe('HUB_REPO_DETAILS_TOOL_CONFIG', () => {
 				operations: ['readme'],
 			})
 		).toThrow();
+	});
+
+	it('passes accessToken and formats runtime for private Spaces', async () => {
+		vi.mocked(spaceInfo<'subdomain' | 'runtime'>).mockResolvedValueOnce({
+			id: '65f000000000000000000001',
+			name: 'org/private-site',
+			private: true,
+			sdk: 'gradio',
+			likes: 0,
+			updatedAt: new Date('2026-12-10T12:00:00Z'),
+			subdomain: 'org-private-site',
+			runtime: { stage: 'RUNNING', hardware: { current: 'cpu-basic', requested: 'cpu-basic' } },
+		});
+
+		const result = await new HubInspectTool('hf_test_token').inspect({
+			repo_ids: ['org/private-site'],
+			repo_type: 'space',
+		});
+
+		expect(spaceInfo).toHaveBeenCalledWith(
+			expect.objectContaining({ name: 'org/private-site', accessToken: 'hf_test_token' })
+		);
+		expect(result.formatted).toContain('- **Visibility:** Private/Protected');
+		expect(result.formatted).toContain('- **Runtime Stage:** RUNNING');
+		expect(result.formatted).toContain('- **Hardware:** cpu-basic');
+		expect(result.formatted).toContain('- **App URL:** https://org-private-site.hf.space');
+	});
+
+	it('uses the static app domain for public static Spaces', async () => {
+		vi.mocked(spaceInfo<'subdomain' | 'runtime'>).mockResolvedValueOnce({
+			id: '65f000000000000000000002',
+			name: 'org/site',
+			private: false,
+			sdk: 'static',
+			likes: 0,
+			updatedAt: new Date('2026-12-10T12:00:00Z'),
+			subdomain: 'org-site',
+			runtime: { stage: 'RUNNING', hardware: { current: null, requested: null } },
+		});
+
+		const result = await new HubInspectTool().inspect({ repo_ids: ['org/site'], repo_type: 'space' });
+
+		expect(result.formatted).toContain('- **App URL:** https://org-site.static.hf.space');
+		expect(result.formatted).not.toContain('**Visibility:**');
+		expect(result.formatted).not.toContain('**Hardware:**');
 	});
 });
