@@ -83,7 +83,7 @@ export function ptcHttpError(status: number, subject = 'resource', upstreamMessa
 	if (status === 402) {
 		return new PtcError('FORBIDDEN', `${subject}: billing, payment method, or PRO subscription required (HTTP 402).`);
 	}
-	if (status === 404) return new PtcError('NOT_FOUND', `${subject} not found (or not visible to this token).`);
+	if (status === 404) return new PtcError('NOT_FOUND', `${subject} not found.`);
 	if (status === 409) return new PtcError('CONFLICT', `${subject}: conflict (it may already exist).`);
 	if (status === 412) {
 		return new PtcError(

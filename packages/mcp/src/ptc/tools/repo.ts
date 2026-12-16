@@ -624,7 +624,7 @@ async function repoInfo(
 	}
 	throw new PtcError(
 		'NOT_FOUND',
-		`${parsed.id} not found as a model, dataset or Space (or not visible to this token). For buckets pass hf://buckets/${parsed.id}.`
+		`${parsed.id} not found as a model, dataset or Space. For buckets pass hf://buckets/${parsed.id}.`
 	);
 }
 
@@ -986,7 +986,7 @@ const listFilesTool = definePtcTool({
 		}
 		throw new PtcError(
 			'NOT_FOUND',
-			`${parsedTarget.id} not found as a model, dataset or Space (or not visible to this token). For buckets pass hf://buckets/${parsedTarget.id}.`
+			`${parsedTarget.id} not found as a model, dataset or Space. For buckets pass hf://buckets/${parsedTarget.id}.`
 		);
 	},
 });
@@ -1007,7 +1007,7 @@ async function assertVisible(t: Target, ctx: PtcContext): Promise<void> {
 		},
 		ctx
 	);
-	if (res.status === 404) throw new PtcError('NOT_FOUND', `${subject} not found (or not visible to this token).`);
+	if (res.status === 404) throw new PtcError('NOT_FOUND', `${subject} not found.`);
 	if (res.status === 401) {
 		// Anonymous calls get 401 for missing and private repositories alike.
 		throw new PtcError(

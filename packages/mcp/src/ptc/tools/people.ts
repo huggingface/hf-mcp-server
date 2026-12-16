@@ -92,7 +92,7 @@ async function mapLimit<T, R>(
 /** Re-throw NOT_FOUND with a subject the caller can act on (requestPage labels everything "listing"). */
 function renameNotFound(error: unknown, subject: string): never {
 	if (error instanceof PtcError && error.code === 'NOT_FOUND') {
-		throw new PtcError('NOT_FOUND', `${subject} not found (or not visible to this token).`);
+		throw new PtcError('NOT_FOUND', `${subject} not found.`);
 	}
 	throw error;
 }
@@ -1565,9 +1565,9 @@ async function fetchDiscussion(
 		return { kind, id, data: res.data };
 	}
 	if (missingIn) throw new PtcError('NOT_FOUND', `discussion #${String(num)} not found in ${missingIn} ${id}.`);
-	const hint = ctx.hfToken ? 'or not visible to this token' : 'or private: authenticate';
-	if (kinds.length === 1) throw new PtcError('NOT_FOUND', `${kinds[0] ?? 'model'} ${id} not found (${hint}).`);
-	throw new PtcError('NOT_FOUND', `${id} not found as a model, dataset or Space (${hint}).`);
+	const hint = ctx.hfToken ? '' : ' (or private: authenticate)';
+	if (kinds.length === 1) throw new PtcError('NOT_FOUND', `${kinds[0] ?? 'model'} ${id} not found${hint}.`);
+	throw new PtcError('NOT_FOUND', `${id} not found as a model, dataset or Space${hint}.`);
 }
 
 const discussionGetTool = definePtcTool({

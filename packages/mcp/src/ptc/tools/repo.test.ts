@@ -258,7 +258,13 @@ describe('hf_repo_info', () => {
 			models: [{ kind: 'model', id: 'm/one' }],
 		});
 		expect(items[2]).toMatchObject({ kind: 'bucket', uri: 'hf://buckets/org/bk', size: 99, numFiles: 3 });
-		expect(items[3]).toMatchObject({ ref: 'nobody/missing', error: { code: 'not_found' } });
+		expect(items[3]).toMatchObject({
+			ref: 'nobody/missing',
+			error: {
+				code: 'not_found',
+				message: 'nobody/missing not found as a model, dataset or Space. For buckets pass hf://buckets/nobody/missing.',
+			},
+		});
 		expect(result.structured.errorCount).toBe(1);
 	});
 
@@ -763,8 +769,7 @@ describe('hf_repo_list_files', () => {
 		});
 		await expect(call('hf_repo_list_files', { repo: 'o/ghost' }, { fetch })).rejects.toMatchObject({
 			code: 'NOT_FOUND',
-			message:
-				'o/ghost not found as a model, dataset or Space (or not visible to this token). For buckets pass hf://buckets/o/ghost.',
+			message: 'o/ghost not found as a model, dataset or Space. For buckets pass hf://buckets/o/ghost.',
 		});
 		expect(seen).toEqual([
 			'/api/models/o/ghost/tree/main',
@@ -948,6 +953,16 @@ describe('hf_repo_paths_info root (A4)', () => {
 });
 
 describe('hf_repo_read_text', () => {
+	it('reports a missing file without suggesting a token issue', async () => {
+		const fetch = mockFetch(() => undefined);
+		await expect(
+			call('hf_repo_read_text', { uri: 'hf://models/o/m/README.md' }, { fetch, hfToken: 'hf_x' })
+		).rejects.toMatchObject({
+			code: 'NOT_FOUND',
+			message: 'file README.md not found.',
+		});
+	});
+
 	const text = 'héllo world\n'.repeat(10);
 	const bytes = new TextEncoder().encode(text);
 	const fetch = mockFetch((url, init) => {
