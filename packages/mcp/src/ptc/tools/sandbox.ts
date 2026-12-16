@@ -464,7 +464,7 @@ const createOutput = z
 		name: z.string(),
 		serverUrl: z.string().describe('Needs the sandbox token: use the hf_sandbox_* tools.'),
 		volumes: z.array(volumeSchema),
-		ready: z.boolean().describe('False if still starting after ~10 s: check hf_sandbox_status.'),
+		ready: z.boolean().describe('False if still starting after ~25 s: check hf_sandbox_status.'),
 		hfTokenForwarded: z.boolean(),
 	})
 	.strict();
