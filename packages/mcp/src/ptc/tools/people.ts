@@ -903,12 +903,12 @@ const likersTool = definePtcTool({
 	family: 'people',
 	title: 'List users who liked a Hugging Face repository',
 	description:
-		'List the users who liked a Hugging Face model, dataset or Space (its fans, likers, stargazers), most recent first, with cursor paging. Returns usernames, full names, avatars and PRO status; each record uri is accepted by hf_profile_get and hf_user_likes. The Hub returns the whole liker list at once, so each page re-reads it and applies the offset locally.',
+		'List the users who liked a Hugging Face model, dataset or Space (its fans, likers, stargazers), most recent first, with cursor paging. Returns usernames, full names, avatars and PRO status; each record uri is accepted by hf_profile_get and hf_user_likes.',
 	input: z
 		.object({
 			repo: refSchema.describe('Model, dataset or Space: hf:// uri (preferred), owner/name (models), or URL.'),
 			limit: limitSchema(100, 1000),
-			cursor: cursorSchema.describe('nextCursor from a previous call (same args); large lists take 10s of pages.'),
+			cursor: cursorSchema,
 		})
 		.strict(),
 	output: pageOutput(personSchema),
@@ -916,13 +916,15 @@ const likersTool = definePtcTool({
 	annotations: READ_ONLY,
 	run: async (input, ctx) => {
 		const repo = repoOf(input.repo);
-		const binding = ['hf_repo_likers', repo.kind, repo.id, input.limit];
+		// Distinguish Link cursors from legacy offsets into the entire list.
+		const binding = ['hf_repo_likers', 'link', repo.kind, repo.id, input.limit];
 		const state = openScan(input.cursor, binding, ctx);
-		const fetchPage = wholeList(
+		const fetchPage = linkPages(
 			`/api/${repo.kind}s/${repo.id}/likers`,
+			new URLSearchParams({ limit: String(input.limit) }),
 			ctx,
-			`${repo.kind} ${repo.id}`,
-			16 * 1024 * 1024
+			input.limit,
+			`${repo.kind} ${repo.id}`
 		);
 		const result = await scan(fetchPage, state, input.limit, personOf, 1);
 		return {
