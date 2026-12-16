@@ -120,12 +120,38 @@ has no continuation, so its `nextCursor` is always null.
 
 ## Sandbox readiness
 
-`hf_sandbox_create` can return before the server is ready. If `ready` is false, pass the returned
-`id` as `sandbox` to `hf_sandbox_status`. Poll with a delay and a deadline until `ready` is true
-before running commands or accessing files. Stop if the job reaches a terminal stage. `RUNNING`
-alone does not mean the server is ready. Do not create another sandbox while waiting.
+`hf_sandbox_create` and `hf_sandbox_status` return the same `id`, `state` and `message` fields.
+Use `state` to decide what to do next:
 
-`hf_sandbox_status.healthy` is a [deprecated alias](deprecations.md) for `ready`.
+| State      | Next step                                                                                          |
+| ---------- | -------------------------------------------------------------------------------------------------- |
+| `STARTING` | Waiting for hardware or a responsive server. Poll status with the same ID, a delay and a deadline. |
+| `READY`    | Run commands or access files.                                                                      |
+| `FAILED`   | Stop and inspect `message` for a job or startup error.                                             |
+| `STOPPED`  | Stop. The job completed, was canceled or was deleted.                                              |
+
+For example, with Python wrappers that return dictionaries:
+
+```python
+import asyncio
+import time
+
+sandbox = await hf_sandbox_create()
+deadline = time.monotonic() + 120
+while sandbox["state"] == "STARTING":
+    if time.monotonic() >= deadline:
+        raise TimeoutError(sandbox["id"])
+    await asyncio.sleep(2)
+    sandbox = await hf_sandbox_status(sandbox=sandbox["id"])
+if sandbox["state"] != "READY":
+    raise RuntimeError(sandbox["message"])
+await hf_sandbox_exec(sandbox=sandbox["id"], command="echo hello")
+```
+
+Do not create another sandbox while waiting. A job can be `RUNNING` while the server is
+unresponsive, so `stage` is diagnostic only. If your deadline expires, inspect the job or
+terminate it to avoid ongoing charges. The [deprecated booleans](deprecations.md)
+`hf_sandbox_create.ready` and `hf_sandbox_status.healthy` both mean `state == "READY"`.
 
 ## Metrics
 

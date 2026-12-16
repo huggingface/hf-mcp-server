@@ -9,6 +9,7 @@ import type { JobInfo, JobVolume } from '../../jobs/types.js';
 import {
 	HfSandboxTool,
 	formatSandboxHandle,
+	sandboxStateSchema,
 	type SandboxCreateResult,
 	type SandboxExecResult,
 	type SandboxFsEntry,
@@ -458,13 +459,20 @@ const createInput = z
 	})
 	.strict();
 
+const readinessFields = {
+	state: sandboxStateSchema.describe('Poll only while STARTING. Use only when READY. FAILED and STOPPED are terminal.'),
+	message: z.string().nullable().describe('Startup or terminal diagnostic; null when READY.'),
+};
+const deprecatedReady = z.boolean().meta({ deprecated: true, description: 'Deprecated: use state == "READY".' });
+
 const createOutput = z
 	.object({
 		...sandboxRecord,
+		...readinessFields,
 		name: z.string(),
 		serverUrl: z.string().describe('Needs the sandbox token: use the hf_sandbox_* tools.'),
 		volumes: z.array(volumeSchema),
-		ready: z.boolean().describe('If false after the ~25 s startup wait, poll hf_sandbox_status until ready.'),
+		ready: deprecatedReady,
 		hfTokenForwarded: z.boolean(),
 	})
 	.strict();
@@ -474,13 +482,12 @@ const statusInput = z.object({ sandbox: sandboxInput }).strict();
 const statusOutput = z
 	.object({
 		...sandboxRecord,
+		...readinessFields,
 		name: z.string().nullable(),
 		serverUrl: z.string(),
-		// Job stage, e.g. RUNNING, COMPLETED, CANCELED, ERROR.
-		stage: z.string(),
+		stage: z.string().describe('Job diagnostic only. RUNNING does not imply READY.'),
 		stageMessage: z.string().nullable(),
-		ready: z.boolean().describe('True when the server can accept commands and file operations.'),
-		healthy: z.boolean().meta({ deprecated: true, description: 'Deprecated alias for ready.' }),
+		healthy: deprecatedReady,
 		healthError: z.string().nullable(),
 		flavor: z.string().nullable(),
 		image: z.string().nullable(),
@@ -668,7 +675,7 @@ export function createSandboxTools(deps: SandboxDeps = {}): readonly PtcTool[] {
 			family: 'sandbox',
 			title: 'Create a Hugging Face sandbox',
 			description:
-				'Sandbox: Create a Hugging Face sandbox (cloud shell, dev container) on CPU or GPU hardware. Choose a Docker image, idle lifetime and optional volume mounts. If ready is false, poll hf_sandbox_status with the returned id until ready is true before running commands or accessing files. Consumes paid compute billed to the owning user or organization while running.',
+				'Sandbox: Create a Hugging Face sandbox (cloud shell, dev container) on CPU or GPU hardware. Reuse the returned id. Only while state is STARTING, poll hf_sandbox_status with a delay and a deadline. Run commands or access files only when READY. On FAILED or STOPPED, stop and report message. Consumes paid compute billed to the owning user or organization while running.',
 			input: createInput,
 			output: createOutput,
 			access: 'canManageJobsAndSandboxes',
@@ -720,7 +727,9 @@ export function createSandboxTools(deps: SandboxDeps = {}): readonly PtcTool[] {
 					name: result.name,
 					serverUrl: result.url,
 					volumes: result.volumes.map(volumeRecord),
-					ready: !result.message,
+					state: result.state,
+					message: result.message ?? null,
+					ready: result.state === 'READY',
 					hfTokenForwarded: input.forwardHfToken,
 				};
 			},
@@ -730,7 +739,7 @@ export function createSandboxTools(deps: SandboxDeps = {}): readonly PtcTool[] {
 			family: 'sandbox',
 			title: 'Get Hugging Face sandbox status',
 			description:
-				'Sandbox: Check Hugging Face sandbox status, server health and background processes by handle. Check ready before use; stage RUNNING alone is not enough. Returns job stage, hardware flavor, image, idle lifetime and volume mounts, plus detached process IDs, tags, running states and exit codes when process listing is available.',
+				'Sandbox: Check Hugging Face sandbox status, server health and background processes by handle. Poll with a delay and deadline only while state is STARTING. Use the sandbox only when READY, not merely when stage is RUNNING. On FAILED or STOPPED, stop polling and report message. Includes hardware, image, lifetime, mounts and detached processes when available.',
 			input: statusInput,
 			output: statusOutput,
 			// Read-only, but sandbox handles only exist for callers who can create/manage sandboxes.
@@ -756,9 +765,9 @@ export function createSandboxTools(deps: SandboxDeps = {}): readonly PtcTool[] {
 				const status = (await guarded('hf_sandbox_status', () =>
 					sandbox.run({ cmd: 'status', args: [sandbox.id] })
 				)) as SandboxStatusResult;
-				const ready = status.health.ok;
+				const ready = status.state === 'READY';
 				let healthError: string | null = null;
-				if (!ready) {
+				if (!ready && status.status.stage === 'RUNNING') {
 					const raw = typeof status.health.error === 'string' ? status.health.error : 'health check failed';
 					healthError = redact(sandboxError(new Error(raw), 'sandbox server').message);
 				}
@@ -780,7 +789,8 @@ export function createSandboxTools(deps: SandboxDeps = {}): readonly PtcTool[] {
 					serverUrl: status.url,
 					stage: status.status.stage,
 					stageMessage: status.status.message ? redact(status.status.message) : null,
-					ready,
+					state: status.state,
+					message: status.message ? redact(status.message) : null,
 					healthy: ready,
 					healthError,
 					flavor: job?.flavor ?? null,

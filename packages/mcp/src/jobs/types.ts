@@ -36,7 +36,7 @@ export type JobArch = (typeof JOB_ARCHS)[number];
 /**
  * Job status stages (from OpenAPI spec)
  */
-export type JobStage = 'RUNNING' | 'COMPLETED' | 'CANCELED' | 'ERROR' | 'DELETED';
+export type JobStage = 'SCHEDULING' | 'RUNNING' | 'COMPLETED' | 'CANCELED' | 'ERROR' | 'DELETED';
 
 /**
  * Job status object from API

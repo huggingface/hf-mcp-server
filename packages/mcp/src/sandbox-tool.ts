@@ -5,7 +5,8 @@ import { z } from 'zod';
 import { parseCommandArgs, type CommandOptionMap } from './command-args.js';
 import { JobsApiClient } from './jobs/api-client.js';
 import type { JobInfo, JobSpec, JobStatus, JobVolume } from './jobs/types.js';
-import { exposeUrls } from './jobs/jobs-output.js';
+import { HfApiError } from './hf-api-call.js';
+import { exposeUrls, redactSensitiveText } from './jobs/jobs-output.js';
 import { parseSchedulingTimeout, parseTimeout, parseVolumes } from './jobs/commands/utils.js';
 import { fetchWithProfile, NETWORK_FETCH_PROFILES } from './network/fetch-profile.js';
 import { memoizeByKey } from './schema-cache.js';
@@ -834,6 +835,40 @@ function createSandboxSchema(username?: string) {
 	});
 }
 
+export const sandboxStateSchema = z.enum(['STARTING', 'READY', 'FAILED', 'STOPPED']);
+
+interface SandboxReadiness {
+	state: z.infer<typeof sandboxStateSchema>;
+	message?: string;
+}
+
+// Only a running job can be probed for readiness. A Job stage alone never means READY.
+function jobReadiness(status: JobStatus): SandboxReadiness | undefined {
+	switch (status.stage) {
+		case 'RUNNING':
+			return undefined;
+		case 'SCHEDULING':
+			return { state: 'STARTING', message: 'Waiting for sandbox hardware.' };
+		case 'ERROR':
+			return { state: 'FAILED', message: status.message || 'Sandbox job failed. Check the job logs.' };
+		case 'COMPLETED':
+		case 'CANCELED':
+		case 'DELETED':
+			return { state: 'STOPPED', message: status.message || `Sandbox job ended (${status.stage}).` };
+	}
+}
+
+function permanentHealthFailure(error: unknown): SandboxReadiness | undefined {
+	const reason = error instanceof Error ? error.message : '';
+	const denied = /^Sandbox RPC \/health failed with (401|403)\b/.exec(reason);
+	if (denied)
+		return { state: 'FAILED', message: `Sandbox health check denied (HTTP ${String(denied[1])}). Check access.` };
+	if (/^(Job \S+ is not a current sandbox|Sandbox job is missing a valid)/.test(reason)) {
+		return { state: 'FAILED', message: 'Job is missing valid sandbox credentials.' };
+	}
+	return undefined;
+}
+
 function createSandboxOutputSchema() {
 	return z.object({
 		op: z.enum(SANDBOX_OPERATIONS),
@@ -844,6 +879,7 @@ function createSandboxOutputSchema() {
 		url: z.string().optional(),
 		job_url: z.string().optional(),
 		volumes: z.array(z.record(z.string(), z.unknown())).optional(),
+		state: sandboxStateSchema.optional(),
 		message: z.string().optional(),
 		status: z.record(z.string(), z.unknown()).optional(),
 		health: z.record(z.string(), z.unknown()).optional(),
@@ -927,7 +963,7 @@ function parseSandboxRequest(request: HfSandboxParams): SandboxParams {
 	};
 }
 
-export interface SandboxCreateResult {
+export interface SandboxCreateResult extends SandboxReadiness {
 	op: 'create';
 	handle: string;
 	name: string;
@@ -936,10 +972,9 @@ export interface SandboxCreateResult {
 	url: string;
 	job_url: string;
 	volumes: JobVolume[];
-	message?: string;
 }
 
-export interface SandboxStatusResult {
+export interface SandboxStatusResult extends SandboxReadiness {
 	op: 'status';
 	handle: string;
 	namespace: string;
@@ -1141,7 +1176,23 @@ export class HfSandboxTool extends SandboxToolBase {
 			event: 'create',
 			message: `Creating sandbox ${name}: job ${job.id} is starting.`,
 		});
-		const ready = await this.waitForCreateHealth({ url, hfToken, sandboxToken }, name, options);
+		const initial = jobReadiness(job.status);
+		let readiness =
+			initial && initial.state !== 'STARTING'
+				? initial
+				: await this.waitForCreateHealth({ url, hfToken, sandboxToken }, name, options);
+		if (readiness.state === 'STARTING') {
+			// The job may have failed or ended during the health wait. Never lose the paid
+			// job's handle (or resubmit it) if the follow-up lookup itself fails.
+			try {
+				const current = await this.jobsClient.getJob(job.id, namespace);
+				readiness = jobReadiness(current.status) ?? readiness;
+			} catch (error) {
+				if (error instanceof HfApiError && [401, 403, 404].includes(error.status)) {
+					readiness = { state: 'FAILED', message: `Cannot access sandbox job (HTTP ${String(error.status)}).` };
+				}
+			}
+		}
 
 		return {
 			op: 'create',
@@ -1152,16 +1203,16 @@ export class HfSandboxTool extends SandboxToolBase {
 			url,
 			job_url: getJobUrl(namespace, job.id),
 			volumes: userVolumes ?? [],
-			...(ready
-				? {}
-				: {
-						message:
-							'Sandbox was created, but health did not become ready within 25 seconds; it may still be starting.',
-					}),
+			state: readiness.state,
+			...(readiness.message ? { message: redactSensitiveText(readiness.message, [sandboxToken, hfToken]) } : {}),
 		};
 	}
 
-	private async waitForCreateHealth(conn: SandboxConnection, name: string, options?: SandboxOptions): Promise<boolean> {
+	private async waitForCreateHealth(
+		conn: SandboxConnection,
+		name: string,
+		options?: SandboxOptions
+	): Promise<SandboxReadiness> {
 		const deadline = Date.now() + CREATE_HEALTH_TIMEOUT_MS;
 		let attempt = 0;
 		while (true) {
@@ -1171,7 +1222,10 @@ export class HfSandboxTool extends SandboxToolBase {
 					event: 'create',
 					message: `Creating sandbox ${name}: startup health check timed out; sandbox may still be starting.`,
 				});
-				return false;
+				return {
+					state: 'STARTING',
+					message: 'Sandbox server not ready after 25 seconds. Check status with the same handle.',
+				};
 			}
 			attempt += 1;
 			await notifySandboxProgress(options, {
@@ -1187,9 +1241,11 @@ export class HfSandboxTool extends SandboxToolBase {
 						event: 'create',
 						message: `Creating sandbox ${name}: server is ready.`,
 					});
-					return true;
+					return { state: 'READY' };
 				}
-			} catch {
+			} catch (error) {
+				const failure = permanentHealthFailure(error);
+				if (failure) return failure;
 				// The Jobs proxy can return 503 while the container/server is still starting.
 			}
 			await sleep(Math.min(CREATE_HEALTH_POLL_MS, Math.max(0, deadline - Date.now())));
@@ -1198,16 +1254,24 @@ export class HfSandboxTool extends SandboxToolBase {
 
 	private async status(handle: SandboxHandle): Promise<SandboxStatusResult> {
 		const job = await this.jobsClient.getJob(handle.jobId, handle.namespace);
-		let health: Record<string, unknown> & { ok: boolean };
-		try {
-			const conn = this.connectionFromJob(handle, job);
-			health = normalizeSandboxHealth(await this.rpcClient.health(conn));
-		} catch (error) {
-			health = { ok: false, error: error instanceof Error ? error.message : String(error) };
+		let health: SandboxStatusResult['health'] = { ok: false };
+		let readiness = jobReadiness(job.status);
+		if (!readiness) {
+			try {
+				const conn = this.connectionFromJob(handle, job);
+				health = normalizeSandboxHealth(await this.rpcClient.health(conn));
+			} catch (error) {
+				health = { ok: false, error: error instanceof Error ? error.message : String(error) };
+				readiness = permanentHealthFailure(error);
+			}
+			readiness ??= health.ok
+				? { state: 'READY' }
+				: { state: 'STARTING', message: 'Sandbox server is not responding yet. Check status again with a deadline.' };
 		}
 
 		return {
 			op: 'status',
+			...readiness,
 			handle: formatSandboxHandle(handle),
 			namespace: handle.namespace,
 			job_id: handle.jobId,

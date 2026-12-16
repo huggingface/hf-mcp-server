@@ -677,6 +677,7 @@ describe('sandbox markdown formatting', () => {
 	it('renders sandbox lifecycle results as terse markdown instead of JSON fences', () => {
 		const createMarkdown = formatSandboxMarkdown({
 			op: 'create',
+			state: 'READY',
 			handle: HANDLE,
 			name: 'steady-bridge',
 			namespace: 'evalstate',
@@ -691,6 +692,7 @@ describe('sandbox markdown formatting', () => {
 
 		const statusMarkdown = formatSandboxMarkdown({
 			op: 'status',
+			state: 'READY',
 			handle: HANDLE,
 			namespace: 'evalstate',
 			job_id: '6a2bfe87871c005b5352b2d1',
