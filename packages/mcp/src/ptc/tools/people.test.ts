@@ -1,4 +1,5 @@
 import { describe, expect, it, vi } from 'vitest';
+import { sealCursor } from '../core/hub-http.js';
 import { callPtcTool, type PtcContext } from '../core/tool.js';
 import { changedFilesFromDiff, PEOPLE_TOOLS } from './people.js';
 import { resetPersonCaseCache } from '../core/person.js';
@@ -575,24 +576,71 @@ describe('people tools', () => {
 	});
 
 	describe('hf_repo_likers', () => {
-		it('pages the whole liker list locally and resolves hf:// dataset uris', async () => {
+		const t = tool('hf_repo_likers');
+		const args = { repo: 'hf://datasets/HuggingFaceFW/fineweb', limit: 1 };
+		const path = '/api/datasets/HuggingFaceFW/fineweb/likers';
+		const upstream = '67b8f7d11e4c2a3147e89abc';
+		const firstPage = {
+			body: [member('a')],
+			headers: { link: `<https://huggingface.co${path}?limit=1&cursor=${upstream}>; rel="next"` },
+		};
+
+		it('requests one bounded page per call and stops on a full page without a next Link', async () => {
 			const { ctx, urls } = mockCtx({
-				'/api/datasets/HuggingFaceFW/fineweb/likers': { body: [member('a'), member('b'), member('c')] },
+				[path]: (url) => (url.searchParams.get('cursor') === upstream ? { body: [member('b')] } : firstPage),
 			});
-			const t = tool('hf_repo_likers');
-			const first = await callPtcTool(t, { repo: 'hf://datasets/HuggingFaceFW/fineweb', limit: 2 }, ctx);
-			expect((first.structured.items as { id: string }[]).map((i) => i.id)).toEqual(['a', 'b']);
-			const second = await callPtcTool(
-				t,
-				{ repo: 'hf://datasets/HuggingFaceFW/fineweb', limit: 2, cursor: first.structured.nextCursor },
-				ctx
-			);
-			expect((second.structured.items as { id: string }[]).map((i) => i.id)).toEqual(['c']);
-			expect(second.structured.nextCursor).toBeNull();
-			expect(urls.every((u) => u.pathname === '/api/datasets/HuggingFaceFW/fineweb/likers')).toBe(true);
+			const first = await callPtcTool(t, args, ctx);
+			expect(urls.map((u) => u.search)).toEqual(['?limit=1']);
+			expect(first.structured).toMatchObject({
+				items: [{ kind: 'user', id: 'a', uri: 'https://huggingface.co/a' }],
+				returnedCount: 1,
+				completeness: { hasMore: true },
+			});
+			const cursor = first.structured.nextCursor;
+			expect(cursor).toBeTypeOf('string');
+			expect(cursor).not.toContain(upstream);
+
+			const second = await callPtcTool(t, { ...args, cursor }, ctx);
+			expect(urls.map((u) => u.search)).toEqual(['?limit=1', `?limit=1&cursor=${upstream}`]);
+			expect(second.structured).toMatchObject({
+				items: [{ id: 'b' }],
+				returnedCount: 1,
+				nextCursor: null,
+				completeness: { hasMore: false },
+			});
+		});
+
+		it('rejects changed arguments, authentication and legacy offset cursors before fetching', async () => {
+			const { ctx, urls } = mockCtx({ [path]: firstPage });
+			const first = await callPtcTool(t, args, ctx);
+			const next = { ...args, cursor: first.structured.nextCursor };
+			const legacy = sealCursor(['hf_repo_likers', 'dataset', 'HuggingFaceFW/fineweb', 1], ctx, '{"skip":1}');
+			const invalid = { code: 'INVALID_CURSOR' };
+			await expect(callPtcTool(t, { ...next, repo: 'HuggingFaceFW/fineweb' }, ctx)).rejects.toMatchObject(invalid);
+			await expect(callPtcTool(t, { ...next, limit: 2 }, ctx)).rejects.toMatchObject(invalid);
+			await expect(callPtcTool(t, next, { ...ctx, hfToken: 'hf_other' })).rejects.toMatchObject(invalid);
+			await expect(callPtcTool(t, { ...args, cursor: legacy }, ctx)).rejects.toMatchObject(invalid);
+			expect(urls).toHaveLength(1);
+		});
+
+		it('sends the default and maximum limits, and rejects out-of-range sizes', async () => {
+			const repo = 'hf://spaces/a/b';
+			const { ctx, urls } = mockCtx({ '/api/spaces/a/b/likers': { body: [] } });
+			await callPtcTool(t, { repo }, ctx);
+			await callPtcTool(t, { repo, limit: 1000 }, ctx);
+			for (const limit of [0, 1001]) {
+				await expect(callPtcTool(t, { repo, limit }, ctx)).rejects.toMatchObject({ code: 'INVALID_ARGUMENT' });
+			}
+			expect(urls.map((u) => u.search)).toEqual(['?limit=100', '?limit=1000']);
+		});
+
+		it('identifies missing repos and rejects pages exceeding the requested limit', async () => {
+			const { ctx } = mockCtx({ [path]: { body: [member('a'), member('b')] } });
 			await expect(callPtcTool(t, { repo: 'openai-community/missing' }, ctx)).rejects.toMatchObject({
 				code: 'NOT_FOUND',
+				message: 'model openai-community/missing not found.',
 			});
+			await expect(callPtcTool(t, args, ctx)).rejects.toMatchObject({ code: 'UPSTREAM_RESPONSE' });
 		});
 	});
 
