@@ -1,6 +1,7 @@
 import { afterEach, describe, it, expect } from 'vitest';
 import {
 	definitionTagsCacheHints,
+	definitionTagsMode,
 	definitionTagsPolicy,
 	getDefinitionTagsTestSalt,
 	setDefinitionTagsTestSalt,
@@ -39,6 +40,16 @@ describe('definition tags eligibility', () => {
 	it('is disabled for stdio (no headers) and by the kill switch', () => {
 		expect(definitionTagsPolicy(null, env)).toBeUndefined();
 		expect(definitionTagsPolicy({}, { DEFINITION_TAGS: 'off' })).toBeUndefined();
+		expect(definitionTagsPolicy({}, { DEFINITION_TAGS: 'off', DEFINITION_TAGS_MODE: 'ignore' })).toBeUndefined();
+	});
+
+	it('parses DEFINITION_TAGS_MODE (defaults to reject, supports ignore)', () => {
+		expect(definitionTagsMode({})).toBe('reject');
+		expect(definitionTagsMode({ DEFINITION_TAGS_MODE: 'reject' })).toBe('reject');
+		expect(definitionTagsMode({ DEFINITION_TAGS_MODE: 'ignore' })).toBe('ignore');
+		expect(definitionTagsMode({ DEFINITION_TAGS_MODE: 'accept-stale' })).toBe('reject');
+		expect(definitionTagsPolicy({}, {})?.mode).toBe('reject');
+		expect(definitionTagsPolicy({}, { DEFINITION_TAGS_MODE: 'ignore' })?.mode).toBe('ignore');
 	});
 
 	it('parses TTL conservatively', () => {

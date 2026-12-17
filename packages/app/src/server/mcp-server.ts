@@ -367,8 +367,10 @@ export const createServerFactory = (sharedApiClient: McpApiClient): ServerFactor
 		const finalizeDefinitionTags = definitionTags
 			? installDefinitionTags(server, instructions, {
 					salt: definitionTags.salt,
+					mode: definitionTags.mode,
 					memoKey: definitionTags.memoKey,
 					verified: definitionTags.verified,
+					acceptedStaleTags: definitionTags.acceptedStaleTags,
 				})
 			: () => undefined;
 		cacheRegisteredSchemaConversions(server);

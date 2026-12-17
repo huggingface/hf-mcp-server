@@ -3,23 +3,32 @@ import type { CacheHint } from '@modelcontextprotocol/server';
 import { BOUQUETS } from '../../shared/bouquet-presets.js';
 import { extractAuthBouquetAndMix } from '../utils/auth-utils.js';
 import type { DefinitionTagsStatus, DefinitionTagsStats } from '../../shared/definition-tags-status.js';
+import type { StaleTags } from './tag.js';
 
 const DEFAULT_TTL_MS = 5 * 60 * 1000;
 const MAX_TEST_SALT_LENGTH = 128;
+
+export type DefinitionTagsMode = 'reject' | 'ignore';
 
 export interface DefinitionTagsPolicy {
 	ttlMs: number;
 	/** Mixed into every tag; changes tags without changing definitions. */
 	salt: string;
+	/** Enforcement mode for `tools/call` tag checks. */
+	mode: DefinitionTagsMode;
 	/** Memo key for this request's selection (set by the transport; see memo.ts). */
 	memoKey?: string;
 	/** Known tags already matched against the memo; the adapter must not re-check. */
 	verified?: boolean;
+	/** Stale list tag accepted on the memo fast path (unchanged-tool pass-through). */
+	acceptedStaleTags?: StaleTags;
 }
 
 export interface PolicyEnvironment {
 	/** DEFINITION_TAGS=off disables tags, checks and cache hints. */
 	DEFINITION_TAGS?: string;
+	/** Enforcement mode: "reject" (default) or "ignore" (emit tags, skip all tools/call checks). */
+	DEFINITION_TAGS_MODE?: string;
 	/** Cache TTL for eligible tools/list and server/discover results (ms, default 5 min). */
 	DEFINITION_TAGS_TTL_MS?: string;
 	/** Deploy-wide salt; changing it invalidates every client's tags. */
@@ -105,12 +114,18 @@ export function definitionTagsPolicy(
 	return {
 		ttlMs: ttlMs(env.DEFINITION_TAGS_TTL_MS),
 		salt: definitionTagsSalt(env),
+		mode: definitionTagsMode(env),
 	};
 }
 
 /** False when DEFINITION_TAGS=off. */
 export function definitionTagsEnabled(env: PolicyEnvironment = process.env): boolean {
 	return env.DEFINITION_TAGS !== 'off';
+}
+
+/** Enforcement mode for `tools/call` tag checks (defaults to 'reject'). */
+export function definitionTagsMode(env: PolicyEnvironment = process.env): DefinitionTagsMode {
+	return env.DEFINITION_TAGS_MODE === 'ignore' ? 'ignore' : 'reject';
 }
 
 /** Effective salt: deploy-wide salt, then the runtime test salt when test mode is on. */
