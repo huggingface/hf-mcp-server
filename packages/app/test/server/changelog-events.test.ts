@@ -6,6 +6,8 @@ const name = 'changelog.published';
 const now = Date.parse('2026-12-22T12:00:00Z');
 const day = 86_400_000;
 const { hub } = vi.hoisted(() => ({ hub: vi.fn<typeof import('@llmindset/hf-mcp/network').fetchWithProfile>() }));
+const { warn } = vi.hoisted(() => ({ warn: vi.fn() }));
+vi.mock('../../src/server/utils/logger.js', () => ({ logger: { warn } }));
 vi.mock('@llmindset/hf-mcp/network', async (importOriginal) => ({
 	...(await importOriginal<typeof import('@llmindset/hf-mcp/network')>()),
 	fetchWithProfile: hub,
@@ -42,6 +44,7 @@ async function poll(params: Partial<EventsPollParams> = {}) {
 describe(name, () => {
 	beforeEach(() => {
 		vi.resetModules();
+		warn.mockClear();
 		vi.spyOn(Date, 'now').mockReturnValue(now);
 		hub.mockReset().mockImplementation(async () => result(new Response('', { status: 404 })));
 	});
@@ -141,16 +144,68 @@ describe(name, () => {
 		expect((await poll({ cursor })).events[0]?.data.excerpt).toBe('🙂'.repeat(1999) + '…');
 	});
 
-	it('rejects unexpected arguments before fetching and retries feed failures without advancing', async () => {
+	it('skips malformed entries and flags only the replay page that crosses their position', async () => {
+		feed(row(1));
+		const { cursor } = await poll();
+		vi.mocked(Date.now).mockReturnValue(now + 301000);
+		const bad = row(3);
+		bad.changelog.slug = '../private-value';
+		feed(row(5), row(4), bad, row(2), row(1));
+		const first = await poll({ cursor, maxEvents: 1 });
+		expect(first).toMatchObject({ truncated: false, hasMore: true, events: [{ eventId: row(2).changelog._id }] });
+		const second = await poll({ cursor: first.cursor, maxEvents: 1 });
+		expect(second).toMatchObject({ truncated: true, hasMore: true, events: [{ eventId: row(4).changelog._id }] });
+		const last = await poll({ cursor: second.cursor });
+		expect(last).toMatchObject({ truncated: false, hasMore: false, events: [{ eventId: row(5).changelog._id }] });
+		expect(warn).toHaveBeenCalledExactlyOnceWith({ skipped: 1 }, 'Skipped invalid changelog rows');
+		expect(hub).toHaveBeenCalledTimes(5);
+	});
+
+	it('tolerates malformed activity wrappers and unknown positions without dropping valid announcements', async () => {
+		feed(row(1));
+		const { cursor } = await poll();
+		vi.mocked(Date.now).mockReturnValue(now + 301000);
+		feed(null, { type: 'article' }, { type: 'changelog', changelog: { title: 'private-value' } }, row(2), row(1));
+		const next = await poll({ cursor });
+		expect(next).toMatchObject({ truncated: true, events: [{ eventId: row(2).changelog._id }] });
+		expect(await poll({ cursor: next.cursor })).toMatchObject({ truncated: false, events: [] });
+		expect(warn).toHaveBeenCalledExactlyOnceWith({ skipped: 2 }, 'Skipped invalid changelog rows');
+	});
+
+	it('rejects unexpected arguments before fetching and fails closed with no valid history', async () => {
 		await expect(poll({ arguments: { slug: 'x' } })).rejects.toMatchObject({ code: ProtocolErrorCode.InvalidParams });
 		expect(hub).not.toHaveBeenCalled();
-		respond(new Response('', { status: 503 }));
 		const bad = row(1);
 		bad.changelog.slug = '../unexpected';
 		feed(bad);
+		await expect(poll()).rejects.toMatchObject({ code: ProtocolErrorCode.InternalError });
+		expect(warn).toHaveBeenCalledExactlyOnceWith({ reason: 'no_valid_entries' }, 'Failed to refresh changelog');
+	});
+
+	it('shares failed refreshes for 30 seconds and resumes from the previous cursor after recovery', async () => {
 		feed(row(1));
-		for (let i = 0; i < 2; i++) await expect(poll()).rejects.toMatchObject({ code: ProtocolErrorCode.InternalError });
-		expect(await poll()).toMatchObject({ events: [], truncated: false });
-		expect(hub).toHaveBeenCalledTimes(3);
+		const { cursor } = await poll();
+		vi.mocked(Date.now).mockReturnValue(now + 301000);
+		respond(new Response('private-value', { status: 503 }));
+		const failure = { code: ProtocolErrorCode.InternalError, message: 'Failed to fetch changelog' };
+		await Promise.all([poll({ cursor }), poll()].map((request) => expect(request).rejects.toMatchObject(failure)));
+		vi.mocked(Date.now).mockReturnValue(now + 330999);
+		await expect(poll({ cursor })).rejects.toMatchObject(failure);
+		expect(hub).toHaveBeenCalledTimes(2);
+		expect(warn).toHaveBeenCalledExactlyOnceWith({ reason: 'http_503' }, 'Failed to refresh changelog');
+		vi.mocked(Date.now).mockReturnValue(now + 331000);
+		feed(row(2), row(1));
+		expect(await poll({ cursor })).toMatchObject({ truncated: false, events: [{ eventId: row(2).changelog._id }] });
+	});
+
+	it('distinguishes timeouts and incompatible responses without logging their contents', async () => {
+		hub.mockRejectedValueOnce(new DOMException('private-value', 'TimeoutError'));
+		respond(Response.json({ recentActivity: 'private-value' }));
+		respond(new Response('private-value'));
+		for (const [index, reason] of ['timeout', 'invalid_schema', 'invalid_json'].entries()) {
+			vi.mocked(Date.now).mockReturnValue(now + index * 30000);
+			await expect(poll()).rejects.toMatchObject({ code: ProtocolErrorCode.InternalError });
+			expect(warn).toHaveBeenNthCalledWith(index + 1, { reason }, 'Failed to refresh changelog');
+		}
 	});
 });

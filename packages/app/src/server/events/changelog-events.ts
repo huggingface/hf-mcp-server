@@ -1,12 +1,15 @@
+import { HfApiError } from '@llmindset/hf-mcp';
 import { fetchWithProfile, NETWORK_FETCH_PROFILES, readCappedText } from '@llmindset/hf-mcp/network';
 import { ProtocolError, ProtocolErrorCode } from '@modelcontextprotocol/server';
 import { parse, type DefaultTreeAdapterTypes } from 'parse5';
 import { z } from 'zod';
+import { logger } from '../utils/logger.js';
 import type { EventsPollParams, EventsPollResult } from './events.js';
 
 export const CHANGELOG_PUBLISHED = 'changelog.published';
 const NEXT_POLL_MS = 6 * 60 * 60 * 1000;
 const CACHE_MS = 5 * 60 * 1000;
+const FAILURE_CACHE_MS = 30_000;
 const EXCERPT_LENGTH = 2000;
 const PAGE_SIZE = 5;
 const FEED_URL =
@@ -30,9 +33,11 @@ export const CHANGELOG_DESCRIPTOR = {
 	},
 };
 
-const EntrySchema = z.object({
+const PositionSchema = z.object({
 	_id: z.string().regex(/^[a-f0-9]{24}$/),
-	publishedAt: z.iso.datetime(),
+	publishedAt: z.iso.datetime().transform((date) => new Date(date).toISOString()),
+});
+const EntrySchema = PositionSchema.extend({
 	title: z.string().min(1).max(1000),
 	slug: z.string().regex(/^[A-Za-z0-9_-]{1,256}$/),
 });
@@ -49,7 +54,7 @@ async function fetchPublicText(url: string): Promise<string> {
 	);
 	if (!response.ok) {
 		await response.body?.cancel();
-		throw new Error(`Hub returned ${response.status}`);
+		throw new HfApiError('Changelog request failed', response.status, response.statusText);
 	}
 	return readCappedText(response, 1024 * 1024, signal);
 }
@@ -83,13 +88,17 @@ function articleExcerpt(html: string): string | undefined {
 		: text;
 }
 
-function publication({ _id, slug, title, publishedAt }: z.infer<typeof EntrySchema>) {
+function positionOf({ publishedAt, _id }: z.infer<typeof PositionSchema>): string {
+	return `${publishedAt}:${_id}`;
+}
+
+function publication(entry: z.infer<typeof EntrySchema>) {
+	const { _id, slug, title, publishedAt: timestamp } = entry;
 	const url = `https://huggingface.co/changelog/${slug}`;
-	const timestamp = new Date(publishedAt).toISOString();
 	let excerpt: Promise<string | undefined> | undefined;
 	return {
 		// Publication time, not activity time: edits and re-publications are not new announcements.
-		position: `${timestamp}:${_id}`,
+		position: positionOf(entry),
 		publishedMs: Date.parse(timestamp),
 		async event() {
 			// Fetch only on delivery, at most once per entry per snapshot. HTML is optional enrichment.
@@ -107,39 +116,57 @@ function publication({ _id, slug, title, publishedAt }: z.infer<typeof EntrySche
 	};
 }
 
-const FeedSchema = z.object({
-	recentActivity: z.array(z.object({ type: z.string(), changelog: z.unknown().optional() })).max(20),
-});
+const FeedSchema = z.object({ recentActivity: z.array(z.unknown()).max(20) });
+const RowSchema = z.object({ type: z.string(), changelog: z.unknown().optional() });
+
+class MissingChangelogHistory extends Error {}
 
 async function loadFeed() {
 	const feed = FeedSchema.parse(JSON.parse(await fetchPublicText(FEED_URL)));
 	const unique = new Map<string, ReturnType<typeof publication>>();
-	for (const row of feed.recentActivity) {
-		if (row.type !== 'changelog') continue;
-		const entry = EntrySchema.parse(row.changelog);
-		unique.set(entry._id, publication(entry));
+	const skipped: Array<string | undefined> = [];
+	for (const raw of feed.recentActivity) {
+		const row = RowSchema.safeParse(raw);
+		if (row.success && row.data.type !== 'changelog') continue;
+		const entry = EntrySchema.safeParse(row.data?.changelog);
+		if (!entry.success) {
+			// Keep a position when possible so an old malformed row doesn't flag every page as truncated.
+			const position = PositionSchema.safeParse(row.data?.changelog);
+			skipped.push(position.success ? positionOf(position.data) : undefined);
+			continue;
+		}
+		unique.set(entry.data._id, publication(entry.data));
 	}
 	const entries = [...unique.values()].sort((a, b) => a.position.localeCompare(b.position));
 	const oldest = entries[0]?.position;
 	const latest = entries.at(-1)?.position;
 	// An empty or incompatible upstream response must not reset every subscriber.
-	if (!oldest || !latest) throw new Error('Missing changelog history');
-	return { entries, oldest, latest };
+	if (!oldest || !latest) throw new MissingChangelogHistory();
+	if (skipped.length) logger.warn({ skipped: skipped.length }, 'Skipped invalid changelog rows');
+	return { entries, oldest, latest, skipped };
 }
 
 let snapshot: { expires: number; feed: ReturnType<typeof loadFeed> } | undefined;
 
-async function getFeed() {
-	if (!snapshot || snapshot.expires <= Date.now()) {
-		snapshot = { expires: Date.now() + CACHE_MS, feed: loadFeed() };
-	}
-	const current = snapshot;
-	try {
-		return await current.feed;
-	} catch {
-		if (snapshot === current) snapshot = undefined;
+function failureReason(error: unknown): string {
+	if (error instanceof HfApiError) return `http_${error.status}`;
+	if (error instanceof SyntaxError) return 'invalid_json';
+	if (error instanceof z.ZodError) return 'invalid_schema';
+	if (error instanceof MissingChangelogHistory) return 'no_valid_entries';
+	if (error instanceof Error && error.name === 'TimeoutError') return 'timeout';
+	return 'request_failed';
+}
+
+function getFeed() {
+	if (snapshot && snapshot.expires > Date.now()) return snapshot.feed;
+	// Handle failure once per shared refresh, not once per waiting subscriber.
+	const feed = loadFeed().catch((error: unknown) => {
+		if (snapshot?.feed === feed) snapshot.expires = Date.now() + FAILURE_CACHE_MS;
+		logger.warn({ reason: failureReason(error) }, 'Failed to refresh changelog');
 		throw new ProtocolError(ProtocolErrorCode.InternalError, 'Failed to fetch changelog');
-	}
+	});
+	snapshot = { expires: Date.now() + CACHE_MS, feed };
+	return feed;
 }
 
 export async function pollChangelog({
@@ -151,7 +178,7 @@ export async function pollChangelog({
 	if (args && Object.keys(args).length) {
 		throw new ProtocolError(ProtocolErrorCode.InvalidParams, 'changelog.published takes no arguments');
 	}
-	const { entries, oldest, latest } = await getFeed();
+	const { entries, oldest, latest, skipped } = await getFeed();
 	const result = {
 		resultType: 'complete' as const,
 		events: [],
@@ -170,11 +197,13 @@ export async function pollChangelog({
 	const floor = maxAgeMs === undefined ? -Infinity : Date.now() - maxAgeMs;
 	const eligible = newer.filter((entry) => entry.publishedMs >= floor);
 	const batch = eligible.slice(0, Math.min(maxEvents ?? PAGE_SIZE, PAGE_SIZE));
+	const nextCursor = batch.at(-1)?.position ?? latest;
+	const gap = skipped.some((position) => position === undefined || (cursor < position && position <= nextCursor));
 	return {
 		...result,
 		events: await Promise.all(batch.map((entry) => entry.event())),
-		cursor: batch.at(-1)?.position ?? latest,
-		truncated: cursor < oldest || newer.length > eligible.length,
+		cursor: nextCursor,
+		truncated: gap || cursor < oldest || newer.length > eligible.length,
 		hasMore: eligible.length > batch.length,
 	};
 }
