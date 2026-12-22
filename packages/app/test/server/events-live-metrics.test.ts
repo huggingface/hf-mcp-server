@@ -75,10 +75,10 @@ describe('EventsLiveMetrics', () => {
 		});
 		metrics.record({
 			method: 'events/poll',
-			eventName: 'job.status_changed',
+			eventName: 'changelog.published',
 			success: true,
 			outcome: 'truncated',
-			deliveredEventCount: 0,
+			deliveredEventCount: 2,
 			clientName: 'FastAgent',
 			clientVersion: '1.0',
 		});
@@ -104,10 +104,10 @@ describe('EventsLiveMetrics', () => {
 			failures: 1,
 			listRequests: 1,
 			pollRequests: 4,
-			deliveredPolls: 1,
+			deliveredPolls: 2,
 			emptyPolls: 1,
 			truncatedPolls: 1,
-			deliveredEvents: 1,
+			deliveredEvents: 3,
 		});
 		expect(snap.byClient).toHaveLength(2);
 		const fastAgent = snap.byClient.find((c) => c.name === 'FastAgent');
@@ -116,13 +116,14 @@ describe('EventsLiveMetrics', () => {
 			requests: 4,
 			successes: 4,
 			failures: 0,
-			deliveredPolls: 1,
+			deliveredPolls: 2,
 			emptyPolls: 1,
 			truncatedPolls: 1,
-			deliveredEvents: 1,
+			deliveredEvents: 3,
 		});
 		expect(snap.byEventName.map((e) => [e.eventName, e.requests])).toEqual([
-			['job.status_changed', 3],
+			['job.status_changed', 2],
+			['changelog.published', 1],
 			['[unknown]', 1],
 		]);
 		expect(snap.byOutcome).toHaveLength(5);

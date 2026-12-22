@@ -1,5 +1,6 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import express from 'express';
+import * as network from '@llmindset/hf-mcp/network';
 import { z } from 'zod';
 import { Client, InMemoryTransport, StreamableHTTPClientTransport } from '@modelcontextprotocol/client';
 import {
@@ -554,7 +555,10 @@ describe('PTC bouquet registration', () => {
 					{ method: 'events/list', params: {} },
 					z.looseObject({ events: z.array(z.looseObject({ name: z.string() })) })
 				);
-				expect(listed.events).toEqual([expect.objectContaining({ name: 'job.status_changed' })]);
+				expect(listed.events).toEqual([
+					expect.objectContaining({ name: 'job.status_changed' }),
+					expect.objectContaining({ name: 'changelog.published' }),
+				]);
 
 				const polled = await client.request(
 					{
@@ -618,17 +622,54 @@ describe('PTC bouquet registration', () => {
 				throw new Error('Expected test server to bind a TCP port');
 			}
 
-			let lastResponseBody: unknown;
-			const authFetch: typeof fetch = async (input, init) => {
+			const authFetch: typeof fetch = (input, init) => {
 				const headers = new Headers(init?.headers);
 				headers.set('Authorization', 'Bearer hf_valid_token');
-				const response = await fetch(input, { ...init, headers });
-				lastResponseBody = await response
-					.clone()
-					.json()
-					.catch(() => undefined);
-				return response;
+				return fetch(input, { ...init, headers });
 			};
+
+			vi.spyOn(network, 'fetchWithProfile').mockResolvedValueOnce({
+				finalUrl: new URL('https://huggingface.co/api/recent-activity'),
+				redirectsFollowed: 0,
+				response: Response.json({
+					recentActivity: [
+						{
+							type: 'changelog',
+							changelog: {
+								_id: '6b2252acdb8545bfcdef1810',
+								title: 'Announcement',
+								slug: 'announcement',
+								publishedAt: '2026-12-17T14:10:33.828Z',
+							},
+						},
+					],
+				}),
+			});
+			const publicClient = new Client(
+				{ name: 'events-public-test', version: '1.0.0' },
+				{ versionNegotiation: { mode: { pin: '2026-07-28' } } }
+			);
+			await publicClient.connect(
+				new StreamableHTTPClientTransport(new URL(`http://127.0.0.1:${address.port}/mcp`), {
+					fetch: (input, init) => {
+						const headers = new Headers(init?.headers);
+						if (headers.get('mcp-method') === 'events/poll') headers.set('Mcp-Name', 'changelog.published');
+						return fetch(input, { ...init, headers });
+					},
+				})
+			);
+			expect(publicClient.getServerCapabilities()?.extensions?.['io.modelcontextprotocol/events']).toBeDefined();
+			const available = await publicClient.request(
+				{ method: 'events/list', params: {} },
+				z.looseObject({ events: z.array(z.object({ name: z.string() })) })
+			);
+			expect(available.events).toEqual([{ name: 'changelog.published' }]);
+			const initial = await publicClient.request(
+				{ method: 'events/poll', params: { name: 'changelog.published', cursor: null } },
+				z.looseObject({ cursor: z.string(), events: z.array(z.unknown()) })
+			);
+			expect(initial.events).toEqual([]);
+			await publicClient.close();
 
 			const searchClient = new Client(
 				{ name: 'events-bouquet-test', version: '1.0.0' },
@@ -639,14 +680,12 @@ describe('PTC bouquet registration', () => {
 					fetch: authFetch,
 				})
 			);
-			expect(searchClient.getServerCapabilities()?.extensions?.['io.modelcontextprotocol/events']).toBeUndefined();
-			await expect(
-				searchClient.request(
-					{ method: 'events/list', params: {} },
-					z.looseObject({ events: z.array(z.looseObject({ name: z.string() })) })
-				)
-			).rejects.toThrow();
-			expect(lastResponseBody).toMatchObject({ error: { code: -32601 } });
+			expect(searchClient.getServerCapabilities()?.extensions?.['io.modelcontextprotocol/events']).toBeDefined();
+			const searchEvents = await searchClient.request(
+				{ method: 'events/list', params: {} },
+				z.looseObject({ events: z.array(z.object({ name: z.string() })) })
+			);
+			expect(searchEvents.events).toEqual([{ name: 'changelog.published' }]);
 			await searchClient.close();
 
 			const jobsClient = new Client(
@@ -665,7 +704,10 @@ describe('PTC bouquet registration', () => {
 				{ method: 'events/list', params: {} },
 				z.looseObject({ events: z.array(z.looseObject({ name: z.string() })) })
 			);
-			expect(listed.events).toEqual([expect.objectContaining({ name: 'job.status_changed' })]);
+			expect(listed.events).toEqual([
+				expect.objectContaining({ name: 'job.status_changed' }),
+				expect.objectContaining({ name: 'changelog.published' }),
+			]);
 			await jobsClient.close();
 		} finally {
 			await new Promise<void>((resolve, reject) => {
@@ -675,35 +717,41 @@ describe('PTC bouquet registration', () => {
 		}
 	});
 
-	it('suppresses SEP-3415 job events when jobs tools are disabled via DISABLE_TOOLS', async () => {
+	it('keeps only the public event for anonymous callers or when jobs tools are disabled', async () => {
 		vi.stubEnv('MCP_EVENTS_ENABLED', 'true');
-		const api = new McpApiClient({ type: 'static' });
-		const factory = createServerFactory(api);
-		const session: ServerRequestContext = {
-			protocolEra: 'modern',
-			protocolVersion: '2026-07-28',
-			authenticatedUser: user('write'),
-		};
-
-		vi.stubEnv('DISABLE_TOOLS', 'hf_jobs');
-		for (const headers of [
-			{ authorization: 'Bearer hf_valid_token' },
-			{ authorization: 'Bearer hf_valid_token', 'x-mcp-bouquet': 'jobs' },
-		]) {
-			const { server } = await factory(headers, undefined, true, session);
-			expect(server.server.getCapabilities().extensions?.['io.modelcontextprotocol/events']).toBeUndefined();
-		}
-
 		const ptcJobTools = PTC_TOOL_NAMES.filter((name) => name.startsWith('hf_job'));
 		expect(ptcJobTools.length).toBeGreaterThan(0);
-		vi.stubEnv('DISABLE_TOOLS', ptcJobTools.join(','));
-		const { server: ptcServer } = await factory(
-			{ authorization: 'Bearer hf_valid_token', 'x-mcp-bouquet': 'ptc' },
-			undefined,
-			true,
-			session
-		);
-		expect(ptcServer.server.getCapabilities().extensions?.['io.modelcontextprotocol/events']).toBeUndefined();
+		for (const authenticated of [true, false]) {
+			vi.stubEnv('DISABLE_TOOLS', authenticated ? ['hf_jobs', ...ptcJobTools].join(',') : '');
+			for (const bouquet of ['jobs', 'ptc']) {
+				await withProfile(
+					{
+						'x-mcp-bouquet': bouquet,
+						...(authenticated ? { authorization: 'Bearer hf_valid_token' } : {}),
+					},
+					async (client) => {
+						const { events } = await client.request(
+							{ method: 'events/list', params: {} },
+							z.looseObject({ events: z.array(z.object({ name: z.string() })) })
+						);
+						expect(events).toEqual([{ name: 'changelog.published' }]);
+						await expect(
+							client.request(
+								{ method: 'events/poll', params: { name: 'job.status_changed', arguments: { job_id: 'job-1' } } },
+								z.looseObject({})
+							)
+						).rejects.toMatchObject({ code: -32023 });
+					},
+					{
+						session: {
+							protocolEra: 'modern',
+							protocolVersion: '2026-07-28',
+							...(authenticated ? { authenticatedUser: user('write') } : {}),
+						},
+					}
+				);
+			}
+		}
 	});
 
 	it('filters PTC tools accurately across OAuth scopes and fine-grained PAT permissions', async () => {

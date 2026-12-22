@@ -57,12 +57,11 @@ import {
 	EVENTS_LIST_METHOD,
 	EVENTS_POLL_METHOD,
 	HEADER_MISMATCH,
-	JOB_STATUS_CHANGED,
+	eventNameForMetrics,
 	eventsNameHeaderMismatch,
-	jobEventsEnabled,
+	eventsEnabled,
 	supportsEventsProtocol,
-} from '../events/job-events.js';
-import { extractAuthBouquetAndMix } from '../utils/auth-utils.js';
+} from '../events/events.js';
 import { getProxyToolsConfig } from '../utils/proxy-tools-config.js';
 import { BOUQUET_FALLBACK } from '../../shared/settings.js';
 import {
@@ -204,12 +203,7 @@ export function classifyMcpEventRequest(requestBody: unknown): ClassifiedMcpEven
 	}
 	if (body.method === EVENTS_POLL_METHOD) {
 		const rawName = body.params?.name;
-		const eventName =
-			typeof rawName === 'string' && rawName.length > 0
-				? rawName === JOB_STATUS_CHANGED
-					? JOB_STATUS_CHANGED
-					: '[unknown]'
-				: undefined;
+		const eventName = typeof rawName === 'string' && rawName.length > 0 ? eventNameForMetrics(rawName) : undefined;
 		return {
 			methodName: 'events/poll',
 			...(eventName ? { eventName } : {}),
@@ -1087,7 +1081,7 @@ export class StatelessHttpTransport extends BaseTransport {
 			clientName: context.clientName,
 			protocolVersion: context.protocolVersion,
 			disabledTools: process.env.DISABLE_TOOLS,
-			eventsEnabled: jobEventsEnabled(),
+			eventsEnabled: eventsEnabled(),
 		});
 		const policy: DefinitionTagsPolicy = memoKey === undefined ? base : { ...base, memoKey };
 		if (!hasKnownTags(requestBody)) return { policy, checkedCall: false };
@@ -1162,7 +1156,7 @@ export class StatelessHttpTransport extends BaseTransport {
 			return;
 		}
 
-		const nameHeaderMismatch = jobEventsEnabled()
+		const nameHeaderMismatch = eventsEnabled()
 			? eventsNameHeaderMismatch(requestBody, req.headers['mcp-name'], {
 					protocolVersion: req.headers['mcp-protocol-version'],
 					mcpMethod: req.headers['mcp-method'],
@@ -1254,10 +1248,7 @@ export class StatelessHttpTransport extends BaseTransport {
 			});
 		}
 
-		const eventsEligible =
-			jobEventsEnabled() &&
-			Boolean(extractAuthBouquetAndMix(headers).hfToken) &&
-			supportsEventsProtocol(protocolVersion, 'modern');
+		const eventsEligible = eventsEnabled() && supportsEventsProtocol(protocolVersion, 'modern');
 		const useFullServer =
 			isServerDiscover || this.shouldHandle(requestBody, clientInfo?.name, headers['user-agent'], eventsEligible);
 		// Eligible discovery is tagged, so it must select exactly

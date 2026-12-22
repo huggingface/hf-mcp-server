@@ -1,5 +1,5 @@
 import type { McpServer, ServerCapabilities } from '@modelcontextprotocol/server';
-import { EVENTS_EXTENSION } from '../events/job-events.js';
+import { EVENTS_EXTENSION } from '../events/events.js';
 
 interface RegisterCapabilitiesOptions {
 	/**

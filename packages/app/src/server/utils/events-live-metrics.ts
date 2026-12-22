@@ -80,14 +80,13 @@ function add(count: EventsMetricsCounts, event: LiveEvent): void {
 	if (event.success) count.successes++;
 	else count.failures++;
 	if (event.method === 'events/poll') {
-		if (event.outcome === 'delivered') {
+		// A replay after a gap can be truncated and still deliver several events.
+		if (event.deliveredEventCount > 0) {
 			count.deliveredPolls++;
 			count.deliveredEvents += event.deliveredEventCount;
-		} else if (event.outcome === 'empty') {
-			count.emptyPolls++;
-		} else if (event.outcome === 'truncated') {
-			count.truncatedPolls++;
 		}
+		if (event.outcome === 'empty') count.emptyPolls++;
+		if (event.outcome === 'truncated') count.truncatedPolls++;
 	}
 	count.lastSeen = Math.max(count.lastSeen ?? event.at, event.at);
 }

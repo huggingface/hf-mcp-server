@@ -29,6 +29,9 @@ describe('MCP Events request & outcome classification', () => {
 			cursorSupplied: true,
 			maxAgeMsSupplied: true,
 		});
+		expect(classifyMcpEventRequest({ method: 'events/poll', params: { name: 'changelog.published' } })?.eventName).toBe(
+			'changelog.published'
+		);
 		expect(
 			classifyMcpEventRequest({
 				method: 'events/poll',

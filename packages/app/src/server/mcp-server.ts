@@ -62,10 +62,10 @@ import { registerCapabilities } from './utils/capability-utils.js';
 import {
 	EVENTS_LIST_METHOD,
 	EVENTS_POLL_METHOD,
-	jobEventsEnabled,
-	registerJobEvents,
+	eventsEnabled,
+	registerEvents,
 	supportsEventsProtocol,
-} from './events/job-events.js';
+} from './events/events.js';
 import { applyResultPostProcessing, type GradioToolCallOptions } from './utils/gradio-tool-caller.js';
 import { registerSkillResources } from './skills/skill-resources.js';
 import { isClientDenied } from '../shared/client-denylist.js';
@@ -379,10 +379,9 @@ export const createServerFactory = (sharedApiClient: McpApiClient): ServerFactor
 			selectedToolIds.has(toolName) && !disabledTools.has(toolName);
 		const shouldRegisterFixedTool = (toolName: string) => !disabledTools.has(toolName);
 
-		// Experimental SEP-3415 events: poll-only job status, for authenticated modern callers with jobs enabled.
-		const canOfferEvents =
-			jobEventsEnabled() &&
-			!!hfToken &&
+		// Experimental SEP-3415 events: public changelog, plus job status when authenticated with jobs enabled.
+		const hasEvents =
+			eventsEnabled() &&
 			!clientDenied &&
 			sessionInfo?.protocolEra === 'modern' &&
 			supportsEventsProtocol(sessionInfo.protocolVersion, sessionInfo.protocolEra);
@@ -398,9 +397,9 @@ export const createServerFactory = (sharedApiClient: McpApiClient): ServerFactor
 				disabledTools,
 				logOptions: getLoggingOptions(),
 			});
-			const hasPtcEvents = canOfferEvents && enabledToolIds.some((id) => id.startsWith('hf_job'));
-			if (hasPtcEvents && hfToken) {
-				registerJobEvents(server, { hfToken, username });
+			if (hasEvents) {
+				const hasJobsTool = enabledToolIds.some((id) => id.startsWith('hf_job'));
+				registerEvents(server, hfToken && hasJobsTool ? { hfToken, username } : undefined);
 			}
 			const ptcSkillCatalog = selectSkillCatalog({
 				profile: 'ptc',
@@ -408,7 +407,7 @@ export const createServerFactory = (sharedApiClient: McpApiClient): ServerFactor
 				enabledTools: new Set(enabledToolIds),
 			});
 			registerSelectedSkills(ptcSkillCatalog);
-			registerCapabilities(server, { hasSkills: ptcSkillCatalog !== null, hasEvents: hasPtcEvents });
+			registerCapabilities(server, { hasSkills: ptcSkillCatalog !== null, hasEvents });
 			finalizeDefinitionTags();
 			return {
 				server,
@@ -441,9 +440,8 @@ export const createServerFactory = (sharedApiClient: McpApiClient): ServerFactor
 		const hasSkills = skillCatalog !== null;
 
 		const hasJobsTool = enabledLegacyTools.has(HF_JOBS_TOOL_CONFIG.name);
-		const hasEvents = canOfferEvents && hasJobsTool;
-		if (hasEvents && hfToken) {
-			registerJobEvents(server, { hfToken, username });
+		if (hasEvents) {
+			registerEvents(server, hfToken && hasJobsTool ? { hfToken, username } : undefined);
 		}
 
 		const rawNoImageHeader = headers?.['x-mcp-no-image-content'];

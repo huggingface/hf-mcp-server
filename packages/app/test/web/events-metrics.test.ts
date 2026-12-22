@@ -113,10 +113,11 @@ describe('Events dashboard', () => {
 		expect(html).toContain('MCP Events Extension (SEP-3415)');
 		expect(html).toContain('Enabled');
 		expect(html).toContain('Capability advertised');
-		expect(html).toContain('Transitions delivered');
-		expect(html).toContain('Delivered transition');
+		expect(html).toContain('Events delivered');
+		expect(html).toContain('Delivered event');
 		expect(html).toContain('Unknown event (-32023)');
 		expect(html).toContain('job.status_changed');
+		expect(html).toContain('changelog.published');
 		expect(html).toContain('&lt;script&gt;agent&lt;/script&gt;');
 		expect(html).not.toContain('<script>agent</script>');
 	});
