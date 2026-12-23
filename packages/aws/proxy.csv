@@ -1,0 +1,2 @@
+proxy_id,url,response_type,allow_anonymous,forward_hf_token
+aws,http://127.0.0.1:8000/mcp,JSON,true,false
