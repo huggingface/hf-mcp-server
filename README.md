@@ -375,6 +375,30 @@ unless `allow_anonymous` is `true`, and subject to `DISABLE_TOOLS`). You can als
 when narrowing with bouquets. Direct calls to a known startup-configured proxy tool enforce the same verified-auth,
 `allow_anonymous`, and `DISABLE_TOOLS` rules.
 
+#### Optional SageMaker planning tools
+
+To compare public SageMaker recipes, look up instance prices, estimate GPU memory or preview a deployment, start the
+[HF AWS](https://github.com/huggingface/hf-aws) planner with `uv` from the repository root:
+
+```bash
+uv run --project packages/aws packages/aws/server.py
+```
+
+In a second terminal, start the built server with the sample proxy configuration:
+
+```bash
+env PROXY_TOOLS_CSV="$PWD/packages/aws/proxy.csv" pnpm start
+```
+
+Connect to `http://localhost:3000/mcp?bouquet=proxy`. Try `aws_recipes` with `model_id=Qwen/Qwen3-4B` and
+`order_by=hourly-cost`, then pass the selected `recipe` name, model ID and `region` to `aws_plan`. The result includes
+a command to run locally. Only running that command creates a billable endpoint. `aws_instances` and `aws_estimate`
+use catalog prices, not account quotas or live capacity.
+
+The planner listens on `127.0.0.1:8000` by default. For separate hosts, set `--host` and `--port` and replace the
+URL in the CSV with the planner's HTTPS `/mcp` endpoint. Keep `allow_anonymous=true` and `forward_hf_token=false`
+for public access without sending caller credentials. Leave `PROXY_TOKEN` unset to avoid sending a discovery token.
+
 **Experimental flags via `USER_CONFIG_API`**
 
 When experimental feature flags are registered in `EXPERIMENTAL_TOOL_IDS`, an upstream `USER_CONFIG_API` response can

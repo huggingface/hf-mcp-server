@@ -1,0 +1,12 @@
+[project]
+name = "hf-mcp-aws"
+version = "0.1.0"
+description = "Read-only SageMaker planning tools for the Hugging Face MCP server"
+requires-python = ">=3.11"
+dependencies = [
+    "hf-aws @ git+https://github.com/huggingface/hf-aws.git@a7c28ff356279493d86fd6e9e9a25bbba256da53",
+    "mcp>=1.26,<2",
+]
+
+[dependency-groups]
+dev = ["pytest>=8.4"]
