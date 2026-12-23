@@ -1,6 +1,6 @@
 import type { EventsMetricsResponse } from '../shared/events-metrics.js';
 import type { SkillsMetricsResponse } from '../shared/skills-metrics.js';
-import { jobEventsEnabled } from './events/job-events.js';
+import { eventsEnabled } from './events/events.js';
 import { getSkillCatalogStatus } from './skills/skill-catalog-cache.js';
 import { eventsLiveMetrics, parseEventsMetricsFilters } from './utils/events-live-metrics.js';
 import { skillsLiveMetrics, parseSkillsMetricsFilters } from './utils/skills-live-metrics.js';
@@ -545,7 +545,7 @@ export class WebServer {
 					: null;
 				const response: EventsMetricsResponse = {
 					transport: this.transportInfo.transport,
-					enabled: jobEventsEnabled(),
+					enabled: eventsEnabled(),
 					supported,
 					unsupportedReason: supported
 						? null

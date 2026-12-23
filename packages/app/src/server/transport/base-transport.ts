@@ -9,7 +9,7 @@ import type { ToolBehaviorFlags } from '../../shared/behavior-flags.js';
 import type { ProtocolEra } from '../../shared/transport-metrics.js';
 import { extractAuthBouquetAndMix } from '../utils/auth-utils.js';
 import { getMetricsSafeName } from '../utils/gradio-metrics.js';
-import { EVENTS_LIST_METHOD, EVENTS_POLL_METHOD, JOB_STATUS_CHANGED } from '../events/job-events.js';
+import { EVENTS_LIST_METHOD, EVENTS_POLL_METHOD, eventNameForMetrics } from '../events/events.js';
 import { isGradioTool } from '../utils/gradio-utils.js';
 import { fetchHfWhoami, isHfWhoamiUnauthorizedError, type HfWhoamiResponse } from '../utils/hf-whoami-client.js';
 import { isConfiguredProxyToolName } from '../utils/direct-tool-settings.js';
@@ -290,7 +290,7 @@ export abstract class BaseTransport {
 		// client cannot grow the metrics table with made-up names.
 		if (methodName === EVENTS_POLL_METHOD) {
 			const eventName = body?.params?.name;
-			return `${methodName}:${eventName === JOB_STATUS_CHANGED ? eventName : '[unknown]'}`;
+			return `${methodName}:${eventNameForMetrics(eventName)}`;
 		}
 
 		// For resource URI methods, extract the resource URI as well.

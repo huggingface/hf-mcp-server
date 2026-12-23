@@ -20,7 +20,7 @@ function when(value: number | null): string {
 
 const OUTCOME_LABELS: Record<EventMetricOutcome, string> = {
 	ok: 'List OK',
-	delivered: 'Delivered transition',
+	delivered: 'Delivered event',
 	empty: 'Empty poll',
 	truncated: 'Truncated poll',
 	auth_rejected: 'Auth rejected',
@@ -128,7 +128,7 @@ export function EventsMetricsSnapshot({ metrics }: { metrics: EventsMetricsRespo
 						</div>
 						<p className="text-xs text-muted-foreground">
 							{metrics.enabled
-								? 'Poll delivery active for authenticated modern Streamable HTTP callers (protocol ≥ 2026-07-28): job.status_changed.'
+								? 'Streamable HTTP polling (protocol ≥ 2026-07-28): changelog.published is public; job.status_changed requires authentication and Jobs access.'
 								: 'Set MCP_EVENTS_ENABLED=true to advertise io.modelcontextprotocol/events and serve events/list and events/poll.'}
 						</p>
 					</div>
@@ -179,19 +179,19 @@ export function EventsMetricsSnapshot({ metrics }: { metrics: EventsMetricsRespo
 							detail={`Average over full ${live.filters.window} window, not instantaneous`}
 						/>
 						<MetricTile
-							label="Transitions delivered"
-							value={live.totals.deliveredPolls}
-							detail={`${live.totals.deliveredEvents} events emitted across polls`}
+							label="Events delivered"
+							value={live.totals.deliveredEvents}
+							detail={`Across ${live.totals.deliveredPolls} polls, including partial replays`}
 						/>
 						<MetricTile
 							label="Empty polls"
 							value={live.totals.emptyPolls}
-							detail="Successful polls with no stage change"
+							detail="Successful polls with no new events"
 						/>
 						<MetricTile
 							label="Truncated polls"
 							value={live.totals.truncatedPolls}
-							detail="Unknown cursor reset or maxAgeMs exceeded"
+							detail="Cursor reset, history gap, or age limit exceeded"
 						/>
 						<MetricTile label="Successes" value={live.totals.successes} />
 						<MetricTile label="Failures" value={live.totals.failures} />

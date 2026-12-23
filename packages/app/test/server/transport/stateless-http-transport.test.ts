@@ -17,7 +17,7 @@ import { formatMetricsForAPI } from '../../../src/shared/transport-metrics.js';
 import express from 'express';
 import { createProgressRelay } from '../../../src/server/utils/progress-relay.js';
 import { z } from 'zod';
-import { registerJobEvents } from '../../../src/server/events/job-events.js';
+import { registerEvents } from '../../../src/server/events/events.js';
 import { registerCapabilities } from '../../../src/server/utils/capability-utils.js';
 import { eventsLiveMetrics } from '../../../src/server/utils/events-live-metrics.js';
 import * as hfWhoamiClient from '../../../src/server/utils/hf-whoami-client.js';
@@ -883,6 +883,9 @@ describe('StatelessHttpTransport', () => {
 					params: { name: 'job.status_changed', arguments: { job_id: 'job-1' } },
 				})
 			).toBe('events/poll:job.status_changed');
+			expect(
+				(transport as any).extractMethodForTracking({ method: 'events/poll', params: { name: 'changelog.published' } })
+			).toBe('events/poll:changelog.published');
 			expect((transport as any).extractMethodForTracking({ method: 'events/poll', params: { name: 'made.up' } })).toBe(
 				'events/poll:[unknown]'
 			);
@@ -1021,7 +1024,7 @@ describe('StatelessHttpTransport', () => {
 			const serverFactory: ServerFactory = vi.fn(async (_headers, _settings, skipGradio) => {
 				skipGradioFlags.push(skipGradio);
 				const server = new McpServer({ name: 'job-events-test', version: '1.0.0' });
-				registerJobEvents(server, {
+				registerEvents(server, {
 					hfToken: 'hf_test',
 					username: 'alice',
 					jobs: {
@@ -1071,7 +1074,10 @@ describe('StatelessHttpTransport', () => {
 					{ method: 'events/list', params: {} },
 					z.looseObject({ events: z.array(z.looseObject({ name: z.string(), delivery: z.array(z.string()) })) })
 				);
-				expect(listed.events).toEqual([expect.objectContaining({ name: 'job.status_changed', delivery: ['poll'] })]);
+				expect(listed.events).toEqual([
+					expect.objectContaining({ name: 'job.status_changed', delivery: ['poll'] }),
+					expect.objectContaining({ name: 'changelog.published', delivery: ['poll'] }),
+				]);
 
 				const polled = await client.request(
 					{
@@ -1172,7 +1178,7 @@ describe('StatelessHttpTransport', () => {
 			const serverFactory: ServerFactory = vi.fn(async () => {
 				const server = new McpServer({ name: 'job-events-telemetry-test', version: '1.0.0' });
 				registerCapabilities(server, { hasEvents: true });
-				registerJobEvents(server, {
+				registerEvents(server, {
 					hfToken: 'hf_test',
 					username: 'alice',
 					jobs: {
@@ -1293,8 +1299,8 @@ describe('StatelessHttpTransport', () => {
 			}
 		});
 
-		it('routes unauthenticated events/list to stub responder (-32601) without invoking serverFactory', async () => {
-			process.env.MCP_EVENTS_ENABLED = 'true';
+		it('routes disabled events/list to stub responder (-32601) without invoking serverFactory', async () => {
+			delete process.env.MCP_EVENTS_ENABLED;
 			const app = express();
 			app.use(express.json());
 			const serverFactory: ServerFactory = vi.fn(async () => ({

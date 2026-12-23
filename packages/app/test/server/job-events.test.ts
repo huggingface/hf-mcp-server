@@ -5,12 +5,11 @@ import {
 	EVENTS_LIST_METHOD,
 	EVENTS_POLL_METHOD,
 	eventsNameHeaderMismatch,
-	JOB_STATUS_CHANGED,
-	jobEventsEnabled,
-	registerJobEvents,
+	eventsEnabled,
+	registerEvents,
 	supportsEventsProtocol,
-	type JobStatusReader,
-} from '../../src/server/events/job-events.js';
+} from '../../src/server/events/events.js';
+import { JOB_STATUS_CHANGED, type JobStatusReader } from '../../src/server/events/job-events.js';
 
 type RequestHandler = (params: Record<string, unknown>) => unknown;
 type Job = Awaited<ReturnType<JobStatusReader['getJob']>>;
@@ -38,7 +37,7 @@ function setup(getJob: JobStatusReader['getJob']): {
 		},
 	} as unknown as McpServer;
 	const calls: Array<[string, string | undefined]> = [];
-	registerJobEvents(server, {
+	registerEvents(server, {
 		hfToken: 'hf_test_secret_token',
 		username: 'alice',
 		jobs: {
@@ -65,9 +64,9 @@ describe('job events', () => {
 	});
 
 	it('is opt-in and limited to modern 2026-07-28 protocol and later', () => {
-		expect(jobEventsEnabled()).toBe(false);
+		expect(eventsEnabled()).toBe(false);
 		process.env.MCP_EVENTS_ENABLED = 'true';
-		expect(jobEventsEnabled()).toBe(true);
+		expect(eventsEnabled()).toBe(true);
 
 		expect(supportsEventsProtocol(undefined)).toBe(false);
 		expect(supportsEventsProtocol('unknown')).toBe(false);
@@ -133,13 +132,13 @@ describe('job events', () => {
 		expect(eventsNameHeaderMismatch({ method: 'tools/call', params: { name: 'x' } }, undefined)).toBeNull();
 	});
 
-	it('lists one profile-neutral poll-only event type and rejects cursors', () => {
+	it('lists both poll-only event types and rejects cursors', () => {
 		const { list } = setup(() => Promise.resolve(job('RUNNING')));
 
 		const result = list({}) as { resultType: string; events: Array<Record<string, unknown>> };
 
 		expect(result.resultType).toBe('complete');
-		expect(result.events).toHaveLength(1);
+		expect(result.events).toHaveLength(2);
 		expect(result.events[0]).toMatchObject({ name: JOB_STATUS_CHANGED, delivery: ['poll'] });
 		expect(result.events[0]?.inputSchema).toMatchObject({ required: ['job_id'] });
 		expect(String(result.events[0]?.description)).toContain('once=false');
@@ -362,7 +361,7 @@ describe('job events', () => {
 		const fetchSpy = vi.spyOn(globalThis, 'fetch');
 
 		try {
-			registerJobEvents(server, {
+			registerEvents(server, {
 				hfToken: 'hf_test_secret_token',
 				username: undefined,
 			});
