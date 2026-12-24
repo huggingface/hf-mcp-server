@@ -106,6 +106,24 @@ export function createAbortAwareFetch(abortSignal: AbortSignal): typeof fetch {
 	};
 }
 
+/**
+ * Creates a fetch implementation that gives each request its own deadline,
+ * response body included, for SDKs (such as @huggingface/hub) that accept a
+ * custom fetch but have no timeout of their own. A signal supplied by the
+ * caller still applies. Without `timeoutMs`, HF_API_TIMEOUT applies, as for
+ * HfApiCall, then the 12.5 s default.
+ */
+export function createTimeoutFetch(timeoutMs?: number): typeof fetch {
+	return async (input, init) => {
+		const envTimeout = process.env.HF_API_TIMEOUT ? parseInt(process.env.HF_API_TIMEOUT, 10) : NaN;
+		const ms = timeoutMs ?? (Number.isFinite(envTimeout) ? envTimeout : DEFAULT_TIMEOUT_MS);
+		const timeoutSignal = AbortSignal.timeout(ms);
+		const requestSignal = init?.signal ?? (input instanceof Request ? input.signal : undefined);
+		const signal = requestSignal ? AbortSignal.any([requestSignal, timeoutSignal]) : timeoutSignal;
+		return await fetch(input, { ...init, signal });
+	};
+}
+
 export async function safeFetch(url: string | URL, options: SafeFetchOptions): Promise<SafeFetchResult> {
 	const {
 		urlPolicy,

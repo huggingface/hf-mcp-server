@@ -1,4 +1,5 @@
 import { modelInfo, HubApiError } from '@huggingface/hub';
+import { createTimeoutFetch } from './network/safe-fetch.js';
 import { formatDate, formatNumber } from './utilities.js';
 import type { ToolResult } from './types/tool-result.js';
 
@@ -107,6 +108,7 @@ export class ModelDetailTool {
 				additionalFields: Array.from(additionalFields),
 				...(this.accessToken && { credentials: { accessToken: this.accessToken } }),
 				...(this.hubUrl && { hubUrl: this.hubUrl }),
+				fetch: createTimeoutFetch(),
 			});
 
 			// Extract inference providers from modelData if available

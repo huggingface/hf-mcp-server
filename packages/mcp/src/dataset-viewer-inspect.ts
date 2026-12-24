@@ -1,4 +1,5 @@
 import { datasetInfo, HubApiError } from '@huggingface/hub';
+import { createTimeoutFetch } from './network/safe-fetch.js';
 import { HfApiCall, HfApiError } from './hf-api-call.js';
 import { escapeMarkdown, formatBytes, formatDate, formatNumber } from './utilities.js';
 
@@ -152,6 +153,7 @@ class HubDatasetMetadataProvider implements DatasetMetadataProvider {
 			additionalFields: Array.from(additionalFields),
 			...(this.hfToken && { credentials: { accessToken: this.hfToken } }),
 			...(this.hubUrl && { hubUrl: this.hubUrl }),
+			fetch: createTimeoutFetch(),
 		});
 		return {
 			name: info.name,
