@@ -15,14 +15,38 @@ type JsonSchemaHook = Record<string, JsonSchemaMethod>;
 const memoizedHooks = new WeakSet<JsonSchemaHook>();
 
 /** Keyed on `target`; anything else in the params bag changes the output, so it bypasses. */
-function memoizeMethod(method: JsonSchemaMethod): JsonSchemaMethod {
+function closeObjectSchemas(value: unknown): void {
+	if (typeof value !== 'object' || value === null) return;
+	if (Array.isArray(value)) {
+		for (const item of value) closeObjectSchemas(item);
+		return;
+	}
+	const schema = value as Record<string, unknown>;
+	if (schema.type === 'object' && schema.additionalProperties === undefined) {
+		schema.additionalProperties = false;
+	}
+	if (schema.properties && typeof schema.properties === 'object') {
+		for (const prop of Object.values(schema.properties as Record<string, unknown>)) {
+			closeObjectSchemas(prop);
+		}
+	}
+	if (schema.items) {
+		closeObjectSchemas(schema.items);
+	}
+}
+
+function memoizeMethod(method: JsonSchemaMethod, closeInputs: boolean): JsonSchemaMethod {
 	const byTarget = new Map<unknown, unknown>();
 	return (params?: unknown) => {
 		const bag = params as Record<string, unknown> | undefined;
 		if (bag !== undefined && Object.keys(bag).some((key) => key !== 'target')) return method(params);
 
 		const target = bag?.target;
-		if (!byTarget.has(target)) byTarget.set(target, method(params));
+		if (!byTarget.has(target)) {
+			const converted = method(params);
+			if (closeInputs) closeObjectSchemas(converted);
+			byTarget.set(target, converted);
+		}
 		return byTarget.get(target);
 	};
 }
@@ -43,7 +67,7 @@ export function memoizeJsonSchemaConversion<T>(schema: T): T {
 	for (const io of ['input', 'output'] as const) {
 		const method = hook[io];
 		if (typeof method !== 'function') continue;
-		const memoized = memoizeMethod(method);
+		const memoized = memoizeMethod(method, io === 'input');
 		try {
 			hook[io] = memoized;
 		} catch {
