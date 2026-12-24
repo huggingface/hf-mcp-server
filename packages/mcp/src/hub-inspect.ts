@@ -3,6 +3,7 @@ import type { ToolResult } from './types/tool-result.js';
 import { ModelDetailTool } from './model-detail.js';
 import { DatasetDetailTool } from './dataset-detail.js';
 import { spaceInfo, type SpaceRuntime } from '@huggingface/hub';
+import { createTimeoutFetch } from './network/safe-fetch.js';
 import { escapeMarkdown, formatDate } from './utilities.js';
 import { DatasetViewerInspector } from './dataset-viewer-inspect.js';
 
@@ -186,6 +187,7 @@ export class HubInspectTool {
 			additionalFields: Array.from(additionalFields),
 			...(this.accessToken && { accessToken: this.accessToken }),
 			...(this.hubUrl && { hubUrl: this.hubUrl }),
+			fetch: createTimeoutFetch(),
 		});
 
 		const lines: string[] = [];

@@ -52,6 +52,7 @@ describe('HUB_REPO_DETAILS_TOOL_CONFIG', () => {
 		expect(spaceInfo).toHaveBeenCalledWith(
 			expect.objectContaining({ name: 'org/private-site', accessToken: 'hf_test_token' })
 		);
+		expect(typeof vi.mocked(spaceInfo).mock.calls[0]?.[0].fetch).toBe('function');
 		expect(result.formatted).toContain('- **Visibility:** Private/Protected');
 		expect(result.formatted).toContain('- **Runtime Stage:** RUNNING');
 		expect(result.formatted).toContain('- **Hardware:** cpu-basic');

@@ -1,6 +1,6 @@
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import { createExternalHttpsPolicy, createHfDocsPolicy } from './url-policy.js';
-import { safeFetch } from './safe-fetch.js';
+import { createTimeoutFetch, safeFetch } from './safe-fetch.js';
 
 describe('safeFetch', () => {
 	afterEach(() => {
@@ -212,5 +212,67 @@ describe('safeFetch', () => {
 				externalOnly: true,
 			})
 		).rejects.toThrow('Blocked internal or reserved address');
+	});
+});
+
+describe('createTimeoutFetch', () => {
+	afterEach(() => {
+		vi.unstubAllGlobals();
+		vi.unstubAllEnvs();
+	});
+
+	/** A fetch that never answers until its signal aborts, like a stalled API. */
+	function stalledFetch() {
+		return vi.fn(
+			(_input: RequestInfo | URL, init?: RequestInit) =>
+				new Promise<Response>((_resolve, reject) => {
+					init?.signal?.addEventListener('abort', () => {
+						const reason: unknown = init.signal?.reason;
+						reject(reason instanceof Error ? reason : new Error('aborted'));
+					});
+				})
+		);
+	}
+
+	it('aborts a request that gets no answer', async () => {
+		vi.stubGlobal('fetch', stalledFetch());
+		await expect(createTimeoutFetch(20)('https://huggingface.co/api/models/a/b')).rejects.toMatchObject({
+			name: 'TimeoutError',
+		});
+	});
+
+	it('aborts a response body that stops arriving', async () => {
+		vi.stubGlobal(
+			'fetch',
+			vi.fn((_input: RequestInfo | URL, init?: RequestInit) => {
+				const body = new ReadableStream<Uint8Array>({
+					start(controller) {
+						controller.enqueue(new TextEncoder().encode('{"id":'));
+						init?.signal?.addEventListener('abort', () => controller.error(init.signal?.reason));
+					},
+				});
+				return Promise.resolve(new Response(body, { status: 200 }));
+			})
+		);
+		const response = await createTimeoutFetch(20)('https://huggingface.co/api/models/a/b');
+		await expect(response.json()).rejects.toMatchObject({ name: 'TimeoutError' });
+	});
+
+	it("keeps the caller's own signal", async () => {
+		vi.stubGlobal('fetch', stalledFetch());
+		const controller = new AbortController();
+		const pending = createTimeoutFetch(60_000)('https://huggingface.co/api/models/a/b', { signal: controller.signal });
+		controller.abort(new Error('cancelled by caller'));
+		await expect(pending).rejects.toThrow('cancelled by caller');
+	});
+
+	it('uses HF_API_TIMEOUT when no timeout is given', async () => {
+		vi.stubEnv('HF_API_TIMEOUT', '20');
+		vi.stubGlobal('fetch', stalledFetch());
+		const started = Date.now();
+		await expect(createTimeoutFetch()('https://huggingface.co/api/models/a/b')).rejects.toMatchObject({
+			name: 'TimeoutError',
+		});
+		expect(Date.now() - started).toBeLessThan(5_000);
 	});
 });
