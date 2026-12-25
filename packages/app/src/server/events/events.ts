@@ -12,9 +12,15 @@ import { CHANGELOG_PUBLISHED, CHANGELOG_DESCRIPTOR, pollChangelog } from './chan
 export const EVENTS_EXTENSION = 'io.modelcontextprotocol/events';
 export const EVENTS_LIST_METHOD = 'events/list';
 export const EVENTS_POLL_METHOD = 'events/poll';
+export const EVENTS_STREAM_METHOD = 'events/stream';
+export const EVENTS_SUBSCRIBE_METHOD = 'events/subscribe';
+export const EVENTS_UNSUBSCRIBE_METHOD = 'events/unsubscribe';
 
 // SEP-3415 error code for an unknown or unavailable event.
 const NOT_FOUND = -32023;
+
+// SEP-3415 error code for a delivery mode an event type does not offer.
+const UNSUPPORTED = -32026;
 
 // Core transport code for a routing header that disagrees with the body.
 export const HEADER_MISMATCH = -32020;
@@ -38,6 +44,8 @@ const EventsPollParamsSchema = z.looseObject({
 });
 
 export type EventsPollParams = z.infer<typeof EventsPollParamsSchema>;
+
+const EventsNamedParamsSchema = z.looseObject({ name: z.string() });
 
 export interface EventsPollResult extends Record<string, unknown> {
 	resultType: 'complete';
@@ -196,4 +204,25 @@ export function registerEvents(server: McpServer, jobOptions?: JobEventsOptions)
 			throw new ProtocolError(NOT_FOUND as ProtocolErrorCode, 'NotFound', { kind: 'event' });
 		}
 	);
+
+	// Every event type here offers poll only. Push and webhook requests get Unsupported, so a
+	// client can tell a mode this server lacks from a server without the extension.
+	const names = new Set(events.map((event) => event.name));
+	for (const [method, mode] of [
+		[EVENTS_STREAM_METHOD, 'push'],
+		[EVENTS_SUBSCRIBE_METHOD, 'webhook'],
+	] as const) {
+		server.server.setRequestHandler(method, { params: EventsNamedParamsSchema }, ({ name }): ServerResult => {
+			if (!names.has(name)) {
+				throw new ProtocolError(NOT_FOUND as ProtocolErrorCode, 'NotFound', { kind: 'event' });
+			}
+			throw new ProtocolError(UNSUPPORTED as ProtocolErrorCode, 'Unsupported', {
+				feature: 'deliveryMode',
+				value: mode,
+			});
+		});
+	}
+	server.server.setRequestHandler(EVENTS_UNSUBSCRIBE_METHOD, { params: z.looseObject({}) }, (): ServerResult => {
+		throw new ProtocolError(NOT_FOUND as ProtocolErrorCode, 'NotFound', { kind: 'subscription' });
+	});
 }
