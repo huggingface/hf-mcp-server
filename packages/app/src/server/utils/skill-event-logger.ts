@@ -1,4 +1,5 @@
 import pino, { type Logger, type LoggerOptions } from 'pino';
+import { getLoggingTarget } from './logging-target.js';
 import { registerTransportLogger } from './transport-loggers.js';
 import { fileURLToPath } from 'url';
 import { dirname, join } from 'path';
@@ -47,10 +48,10 @@ export interface SkillLogEntry {
 export type SkillEventLogger = (methodName: SkillEventName, options: SkillEventLoggerOptions) => void;
 
 const SKILL_LOGS_ENABLED = (process.env.LOG_SKILL_EVENTS ?? 'true').toLowerCase() === 'true';
-const DATASET_CONFIGURED = !!process.env.LOGGING_DATASET_ID;
+const loggingTarget = getLoggingTarget();
 const IS_TEST_ENV = process.env.NODE_ENV === 'test' || process.env.VITEST === 'true';
 const HF_TOKEN_CONFIGURED = Boolean(process.env.LOGGING_HF_TOKEN || process.env.DEFAULT_HF_TOKEN);
-const SKILL_DATASET_ACTIVE = !IS_TEST_ENV && SKILL_LOGS_ENABLED && DATASET_CONFIGURED && HF_TOKEN_CONFIGURED;
+const SKILL_LOGGING_ACTIVE = !IS_TEST_ENV && SKILL_LOGS_ENABLED && !!loggingTarget && HF_TOKEN_CONFIGURED;
 const __filename = fileURLToPath(import.meta.url);
 const __dirname = dirname(__filename);
 
@@ -58,7 +59,7 @@ function createSkillLogger(): Logger | null {
 	if (IS_TEST_ENV || isClusterWorker) {
 		return null;
 	}
-	if (!SKILL_LOGS_ENABLED || !DATASET_CONFIGURED) {
+	if (!SKILL_LOGS_ENABLED || !loggingTarget) {
 		return null;
 	}
 
@@ -133,7 +134,7 @@ export function buildSkillLogEntry(methodName: SkillEventName, options: SkillEve
 }
 
 export function logSkillEvent(methodName: SkillEventName, options: SkillEventLoggerOptions): void {
-	if (!skillLogger && !(isClusterWorker && SKILL_DATASET_ACTIVE)) {
+	if (!skillLogger && !(isClusterWorker && SKILL_LOGGING_ACTIVE)) {
 		return;
 	}
 	emitSkillLog(buildSkillLogEntry(methodName, options));

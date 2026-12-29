@@ -1,4 +1,5 @@
 import pino, { type Logger, type LoggerOptions } from 'pino';
+import { getLoggingTarget } from './logging-target.js';
 import { registerTransportLogger } from './transport-loggers.js';
 import { fileURLToPath } from 'url';
 import { dirname, join } from 'path';
@@ -11,11 +12,11 @@ import { forward, isClusterWorker } from '../cluster/ipc.js';
 // Feature flags: enable/disable per-log-type; defaults to true
 const QUERY_LOGS_ENABLED = (process.env.LOG_QUERY_EVENTS ?? 'true').toLowerCase() === 'true';
 const SYSTEM_LOGS_ENABLED = (process.env.LOG_SYSTEM_EVENTS ?? 'true').toLowerCase() === 'true';
-const DATASET_CONFIGURED = !!process.env.LOGGING_DATASET_ID;
+const loggingTarget = getLoggingTarget();
 const IS_TEST_ENV = process.env.NODE_ENV === 'test' || process.env.VITEST === 'true';
 const HF_TOKEN_CONFIGURED = Boolean(process.env.LOGGING_HF_TOKEN || process.env.DEFAULT_HF_TOKEN);
-const QUERY_DATASET_ACTIVE = !IS_TEST_ENV && QUERY_LOGS_ENABLED && DATASET_CONFIGURED && HF_TOKEN_CONFIGURED;
-const SYSTEM_DATASET_ACTIVE = !IS_TEST_ENV && SYSTEM_LOGS_ENABLED && DATASET_CONFIGURED && HF_TOKEN_CONFIGURED;
+const QUERY_LOGGING_ACTIVE = !IS_TEST_ENV && QUERY_LOGS_ENABLED && !!loggingTarget && HF_TOKEN_CONFIGURED;
+const SYSTEM_LOGGING_ACTIVE = !IS_TEST_ENV && SYSTEM_LOGS_ENABLED && !!loggingTarget && HF_TOKEN_CONFIGURED;
 
 // Get the current file's directory in ES modules
 const __filename = fileURLToPath(import.meta.url);
@@ -75,11 +76,10 @@ function createQueryLogger(): Logger | null {
 		return null;
 	}
 
-	if (!QUERY_LOGS_ENABLED || !DATASET_CONFIGURED) {
+	if (!QUERY_LOGS_ENABLED || !loggingTarget) {
 		return null;
 	}
 
-	const datasetId = process.env.LOGGING_DATASET_ID;
 	const hfToken = process.env.LOGGING_HF_TOKEN || process.env.DEFAULT_HF_TOKEN;
 
 	if (!hfToken) {
@@ -87,7 +87,7 @@ function createQueryLogger(): Logger | null {
 		return null;
 	}
 
-	console.log(`[Query Logger] Query logging enabled for dataset: ${datasetId}`);
+	console.log(`[Query Logger] Query logging enabled for ${loggingTarget.type}: ${loggingTarget.name}`);
 
 	try {
 		const transportPath = join(__dirname, 'hf-dataset-transport.js');
@@ -97,7 +97,7 @@ function createQueryLogger(): Logger | null {
 			timestamp: pino.stdTimeFunctions.isoTime,
 		};
 
-		// Only log to HF dataset, no console output for queries
+		// Only log to the configured HF destination, no console output for queries
 		return registerTransportLogger(
 			pino({
 				...baseOptions,
@@ -122,8 +122,8 @@ function createSystemLogger(): Logger | null {
 		return null;
 	}
 
-	// Require a dataset
-	if (!DATASET_CONFIGURED) {
+	// Require a logging destination
+	if (!loggingTarget) {
 		return null;
 	}
 
@@ -169,8 +169,8 @@ function createGradioLogger(): Logger | null {
 		return null;
 	}
 
-	// Require a dataset
-	if (!DATASET_CONFIGURED) {
+	// Require a logging destination
+	if (!loggingTarget) {
 		return null;
 	}
 
@@ -233,7 +233,7 @@ const emitGradioLog = forward('log.gradio', (entry: Record<string, unknown>): vo
  * Log a search query with consistent structure
  */
 function logQuery(entry: QueryLogEntry): void {
-	if (!queryLogger && !(isClusterWorker && QUERY_DATASET_ACTIVE)) {
+	if (!queryLogger && !(isClusterWorker && QUERY_LOGGING_ACTIVE)) {
 		return;
 	}
 
@@ -330,7 +330,7 @@ export function logSystemEvent(
 		ipAddress?: string;
 	}
 ): void {
-	if (!systemLogger && !(isClusterWorker && SYSTEM_DATASET_ACTIVE)) {
+	if (!systemLogger && !(isClusterWorker && SYSTEM_LOGGING_ACTIVE)) {
 		return;
 	}
 
@@ -401,7 +401,7 @@ export function logGradioEvent(
 		userHash?: string;
 	}
 ): void {
-	if (!gradioLogger && !(isClusterWorker && SYSTEM_DATASET_ACTIVE)) {
+	if (!gradioLogger && !(isClusterWorker && SYSTEM_LOGGING_ACTIVE)) {
 		return;
 	}
 

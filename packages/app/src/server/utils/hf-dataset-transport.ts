@@ -5,9 +5,12 @@ import { randomUUID } from 'node:crypto';
 import { parentPort } from 'node:worker_threads';
 import { handleDatasetFlushRequests } from './dataset-flush-protocol.js';
 import { validateConfiguredHubUrl } from './hub-url-policy.js';
+import { getLoggingTarget, type LoggingTarget } from './logging-target.js';
 import type { Transform } from 'node:stream';
 import safeStringify from 'fast-safe-stringify';
 
+const INITIAL_RETRY_MS = 1_000;
+const MAX_RETRY_MS = 60_000;
 const REDACTED_TOKEN = 'REDACTED_TOKEN';
 const REDACTED_VALUE = '<redacted>';
 const HF_CREDENTIAL_PATTERNS = [
@@ -41,7 +44,8 @@ const SENSITIVE_LOG_KEYS = new Set([
 
 export interface HfDatasetTransportOptions {
 	loggingToken: string;
-	datasetId: string;
+	target?: LoggingTarget;
+	datasetId?: string; // Legacy dataset-only callers
 	hubUrl?: string;
 	batchSize?: number;
 	flushInterval?: number; // in milliseconds
@@ -63,16 +67,27 @@ export interface LogEntry {
 	[key: string]: unknown;
 }
 
+interface UploadBatch {
+	count: number;
+	path: string;
+	content: Blob;
+}
+
 export class HfDatasetLogger {
 	private loggingToken: string;
-	private datasetId: string;
+	private readonly target: LoggingTarget;
+	private readonly uploadTimeoutMs: number;
 	private hubUrl?: string;
 	private logBuffer: LogEntry[] = [];
 	private batchSize: number;
 	private flushInterval: number;
 	private flushTimer?: NodeJS.Timeout;
 	private isShuttingDown = false;
-	private uploadInProgress = false;
+	private pendingBatch?: UploadBatch;
+	private lastBatchTime = 0;
+	private retryTimer?: NodeJS.Timeout;
+	private retryDelay = INITIAL_RETRY_MS;
+	private dropped = 0;
 	private inFlightUpload?: Promise<boolean>;
 	private sessionId: string;
 	private uploadFunction: typeof UploadFileFunction;
@@ -81,10 +96,16 @@ export class HfDatasetLogger {
 
 	constructor(options: HfDatasetTransportOptions) {
 		this.loggingToken = options.loggingToken;
-		this.datasetId = options.datasetId;
+		const target: LoggingTarget | undefined =
+			options.target ?? (options.datasetId ? { type: 'dataset', name: options.datasetId } : undefined);
+		if (!target) throw new Error('Missing HF logging target');
+		this.target = { ...target };
+		const timeout = Number(process.env.LOGGING_UPLOAD_TIMEOUT_MS);
+		this.uploadTimeoutMs = Number.isInteger(timeout) && timeout > 0 && timeout <= 2_147_483_647 ? timeout : 30_000;
 		const rawHubUrl = options.hubUrl || process.env.LOGGING_HUB_URL?.trim() || undefined;
 		this.hubUrl = rawHubUrl ? validateConfiguredHubUrl(rawHubUrl, 'LOGGING_HUB_URL') : undefined;
-		this.batchSize = options.batchSize || 100;
+		const batchSize = options.batchSize ?? 100;
+		this.batchSize = Number.isSafeInteger(batchSize) && batchSize > 0 ? batchSize : 100;
 		this.maxBufferSize = Math.max(this.batchSize * 2, 10_000);
 		this.flushInterval = calculateFlushInterval(options.flushInterval);
 		this.sessionId = randomUUID();
@@ -99,85 +120,83 @@ export class HfDatasetLogger {
 
 		// Log initialization with flush interval
 		console.log(
-			`[HF Dataset ${this.logType}] Initialized - Dataset: ${this.datasetId}, Session: ${this.sessionId}, FlushInterval: ${this.flushInterval}ms, BatchSize: ${this.batchSize}`
+			`[HF ${this.logType}] Initialized - Target: ${target.type} ${target.name}, Session: ${this.sessionId}, FlushInterval: ${this.flushInterval}ms, BatchSize: ${this.batchSize}`
 		);
 	}
 
 	processLog(logEntry: LogEntry): void {
-		try {
-			if (this.logBuffer.length >= this.maxBufferSize) {
-				this.logBuffer.shift();
+		if (this.logBuffer.length >= this.maxBufferSize) {
+			this.logBuffer.shift();
+			this.dropped++;
+			if (this.dropped === 1 || this.dropped % 1000 === 0) {
+				console.warn(`[HF ${this.logType}] Buffer full; dropped ${this.dropped} oldest queued logs so far`);
 			}
-
-			this.logBuffer.push(logEntry);
-
-			if (this.logBuffer.length >= this.batchSize) {
-				//		console.log(`[HF Dataset ${this.logType}] Triggering flush due to batch size (${this.batchSize})`);
-				void this.flush();
-			}
-		} catch (error) {
-			console.error(`[HF Dataset ${this.logType}] Error processing log:`, error);
 		}
+
+		this.logBuffer.push(logEntry);
+		if (this.logBuffer.length >= this.batchSize) this.requestFlush();
 	}
 
 	private startFlushTimer(): void {
 		this.flushTimer = setInterval(() => {
-			if (this.logBuffer.length > 0) {
-				console.log(`[HF Dataset ${this.logType}] Timer flush triggered - Buffer: ${this.logBuffer.length} logs`);
-				void this.flush();
-			}
+			if (this.logBuffer.length > 0) this.requestFlush();
 		}, this.flushInterval);
 	}
 
-	private async flush(): Promise<void> {
-		//		console.log(
-		//			`[HF Dataset ${this.logType}] Flush called - Buffer: ${this.logBuffer.length}, InProgress: ${this.uploadInProgress}`
-		//		);
-
-		if (this.uploadInProgress || this.logBuffer.length === 0) {
-			return;
-		}
-
-		// Detach the current batch so records received during the upload remain
-		// buffered for the next flush.
-		const logsToUpload = this.logBuffer.splice(0, this.logBuffer.length);
-		this.uploadInProgress = true;
-		const upload = this.uploadBatch(logsToUpload);
-		this.inFlightUpload = upload;
-		const uploadSucceeded = await upload;
-		if (this.inFlightUpload === upload) {
-			this.inFlightUpload = undefined;
-		}
-
-		if (uploadSucceeded && !this.isShuttingDown && this.logBuffer.length >= this.batchSize) {
-			void this.flush();
-		}
+	// Neither arriving events nor interval ticks should bypass retry backoff.
+	private requestFlush(): void {
+		if (!this.isShuttingDown && !this.retryTimer && !this.inFlightUpload) void this.flush();
 	}
 
-	/** Upload one detached batch; on failure, return it to the front of the buffer. */
-	private async uploadBatch(logsToUpload: LogEntry[]): Promise<boolean> {
-		console.log(`[HF Dataset ${this.logType}] Starting upload of ${logsToUpload.length} logs`);
+	private async flush(): Promise<boolean> {
+		if (this.inFlightUpload || (!this.pendingBatch && !this.logBuffer.length)) return false;
 
+		// An explicit flush (including shutdown) takes precedence over the scheduled retry.
+		clearTimeout(this.retryTimer);
+		this.retryTimer = undefined;
+		this.inFlightUpload = this.uploadBatch();
+		const success = await this.inFlightUpload;
+		this.inFlightUpload = undefined;
+		if (success && this.logBuffer.length >= this.batchSize) this.requestFlush();
+		return success;
+	}
+
+	private async uploadBatch(): Promise<boolean> {
 		try {
-			await this.uploadLogs(logsToUpload);
-			console.log(`[HF Dataset ${this.logType}] ✅ Uploaded ${logsToUpload.length} logs to ${this.datasetId}`);
+			// A timed-out write may still land. Retry exactly the same object, never
+			// re-serialize it with newer entries or assign it another filename.
+			this.pendingBatch ??= this.takeBatch();
+			await this.uploadLogs(this.pendingBatch);
+			console.log(
+				`[HF ${this.logType}] Uploaded ${this.pendingBatch.count} logs to ${this.target.name}/${this.pendingBatch.path}`
+			);
+			this.pendingBatch = undefined;
+			this.retryDelay = INITIAL_RETRY_MS;
 			return true;
 		} catch (error) {
-			// Restore the failed batch ahead of records that arrived while it
-			// was uploading, while retaining the configured buffer bound.
-			this.logBuffer = [...logsToUpload, ...this.logBuffer].slice(-this.maxBufferSize);
-			console.error(`[HF Dataset ${this.logType}] ❌ Upload failed, will retry on next flush:`, error);
+			const reason = redactHfTokens(error instanceof Error ? error.message : String(error));
+			if (this.isShuttingDown) {
+				console.error(`[HF ${this.logType}] Upload failed during shutdown: ${reason}`);
+			} else {
+				const delay = this.retryDelay;
+				console.error(`[HF ${this.logType}] Upload failed; retrying in ${delay}ms: ${reason}`);
+				this.retryTimer = setTimeout(() => {
+					this.retryTimer = undefined;
+					this.requestFlush();
+				}, delay);
+				this.retryDelay = Math.min(delay * 2, MAX_RETRY_MS);
+			}
 			return false;
-		} finally {
-			this.uploadInProgress = false;
 		}
 	}
 
-	private async uploadLogs(logs: LogEntry[]): Promise<void> {
-		const timestamp = new Date().toISOString().replace(/[:.]/g, '-');
+	private takeBatch(): UploadBatch {
+		// Back-to-back batches in the same session must have distinct object keys,
+		// even when they drain in the same millisecond.
+		this.lastBatchTime = Math.max(Date.now(), this.lastBatchTime + 1);
+		const timestamp = new Date(this.lastBatchTime).toISOString().replace(/[:.]/g, '-');
 		const filename = `logs-${timestamp}-${this.sessionId}.jsonl`;
-
-		const dateFolder = new Date().toISOString().split('T')[0];
+		const dateFolder = timestamp.slice(0, 10);
 		const folder =
 			this.logType === 'Query'
 				? 'queries'
@@ -190,40 +209,46 @@ export class HfDatasetLogger {
 							: this.logType === 'Event'
 								? 'events'
 								: 'logs';
-		const pathInRepo = `${folder}/${dateFolder}/${filename}`;
-
-		console.log(`[HF Dataset ${this.logType}] Uploading to path: ${pathInRepo}`);
-
-		// Create JSONL content directly in memory
+		const logs = this.logBuffer.slice(0, this.batchSize);
 		const logData = logs
 			.map((log) => safeStringifyLog(log, this.sessionId, this.logType))
-			.filter(Boolean) // Remove empty strings from null/undefined logs
+			.filter(Boolean)
 			.join('\n');
+		const content = new Blob([logData], { type: 'application/x-ndjson' });
+		this.logBuffer.splice(0, logs.length);
+		return { count: logs.length, path: `${folder}/${dateFolder}/${filename}`, content };
+	}
 
-		// Upload directly from memory with timeout
-		const uploadTimeout = 30000; // 30 seconds
+	private async uploadLogs(batch: UploadBatch): Promise<void> {
+		const controller = new AbortController();
 		let timeoutHandle: NodeJS.Timeout | undefined;
 		try {
+			// Abort the SDK call, but bound our wait even if an underlying request ignores cancellation.
 			await Promise.race([
 				this.uploadFunction({
-					repo: { type: 'dataset', name: this.datasetId },
-					file: {
-						path: pathInRepo,
-						content: new Blob([logData], { type: 'application/x-ndjson' }),
-					},
+					repo: this.target,
+					file: { path: batch.path, content: batch.content },
 					accessToken: this.loggingToken,
 					...(this.hubUrl ? { hubUrl: this.hubUrl } : {}),
-					abortSignal: AbortSignal.timeout(uploadTimeout),
-					commitTitle: `Add ${logs.length} log entries`,
-					commitDescription: `Session: ${this.sessionId}, Time: ${new Date().toISOString()}`,
+					abortSignal: controller.signal,
+					...(this.target.type === 'dataset'
+						? {
+								commitTitle: `Add ${batch.count} log entries`,
+								commitDescription: `Session: ${this.sessionId}, Time: ${new Date().toISOString()}`,
+							}
+						: {}),
 				}),
 				new Promise<never>((_, reject) => {
-					timeoutHandle = setTimeout(() => reject(new Error('Upload timeout')), uploadTimeout);
+					timeoutHandle = setTimeout(() => {
+						const error = new Error(`Upload timeout after ${this.uploadTimeoutMs}ms`);
+						reject(error);
+						controller.abort(error);
+					}, this.uploadTimeoutMs);
 					timeoutHandle.unref();
 				}),
 			]);
 		} finally {
-			if (timeoutHandle) clearTimeout(timeoutHandle);
+			clearTimeout(timeoutHandle);
 		}
 	}
 
@@ -251,35 +276,30 @@ export class HfDatasetLogger {
 		if (this.isShuttingDown) return;
 		this.isShuttingDown = true;
 
-		console.log(`[HF Dataset ${this.logType}] Shutting down...`);
+		console.log(`[HF ${this.logType}] Shutting down; ${this.dropped} queued logs dropped`);
 
-		// Clear the flush timer
-		if (this.flushTimer) {
-			clearInterval(this.flushTimer);
-		}
+		clearInterval(this.flushTimer);
+		clearTimeout(this.retryTimer);
 
-		// Final flush attempt. An upload already in progress would make flush()
-		// return immediately, dropping everything buffered behind it, so wait
-		// for it first and then upload the remainder.
-		try {
-			while (this.inFlightUpload) {
-				await this.inFlightUpload;
-			}
-			await this.flush();
-		} catch (error) {
-			console.error(`[HF Dataset ${this.logType}] Error during final log flush:`, error);
+		// Wait for any current attempt, then drain in bounded batches, including
+		// the partial tail. Stop at the first final failure and report all unsent rows.
+		await this.inFlightUpload;
+		while (this.pendingBatch || this.logBuffer.length) {
+			if (!(await this.flush())) break;
 		}
 	}
 
 	// Simple health check method
 	getStatus(): {
 		bufferSize: number;
+		dropped: number;
 		uploadInProgress: boolean;
 		sessionId: string;
 	} {
 		return {
-			bufferSize: this.logBuffer.length,
-			uploadInProgress: this.uploadInProgress,
+			bufferSize: this.logBuffer.length + (this.inFlightUpload ? 0 : (this.pendingBatch?.count ?? 0)),
+			dropped: this.dropped,
+			uploadInProgress: !!this.inFlightUpload,
 			sessionId: this.sessionId,
 		};
 	}
@@ -301,7 +321,7 @@ function calculateFlushInterval(optionsInterval?: number): number {
 
 // Helper function to create a no-op transport
 function createNoOpTransport(reason: string, logType = 'Logs'): Transform {
-	console.warn(`[HF Dataset ${logType}] Dataset logging disabled: ${reason}`);
+	console.warn(`[HF ${logType}] Remote logging disabled: ${reason}`);
 	return build(function (source) {
 		source.on('data', function (_obj: unknown) {
 			// No-op
@@ -405,28 +425,23 @@ export default async function (opts: HfTransportOptions = {}): Promise<Transform
 		return createNoOpTransport('disabled during tests', logType);
 	}
 
-	// All logs go to a single dataset; use LOGGING_DATASET_ID
-	const datasetId = process.env.LOGGING_DATASET_ID;
-	if (!datasetId) {
-		return createNoOpTransport('no dataset ID configured', logType);
+	const target = getLoggingTarget();
+	if (!target) {
+		return createNoOpTransport('no logging target configured', logType);
 	}
 
 	const loggingToken = process.env.LOGGING_HF_TOKEN || process.env.DEFAULT_HF_TOKEN;
 	if (!loggingToken) {
 		console.warn(
-			`[HF Dataset ${logType}] No HF token available (LOGGING_HF_TOKEN or DEFAULT_HF_TOKEN). Dataset logging disabled.`
+			`[HF ${logType}] No HF token available (LOGGING_HF_TOKEN or DEFAULT_HF_TOKEN). Remote logging disabled.`
 		);
 		return createNoOpTransport('no HF token available', logType);
 	}
 
-	// Log that we're using HF dataset logging
-	console.log(`[HF Dataset ${logType}] Logging to dataset: ${datasetId}`);
-
 	try {
-		// Create the HF dataset logger instance
 		const hfLogger = new HfDatasetLogger({
 			loggingToken,
-			datasetId,
+			target,
 			hubUrl: opts.hubUrl,
 			batchSize: opts.batchSize || parseInt(process.env.LOGGING_BATCH_SIZE || '100', 10),
 			flushInterval: calculateFlushInterval(opts.flushInterval),
@@ -447,7 +462,7 @@ export default async function (opts: HfTransportOptions = {}): Promise<Transform
 						hfLogger.processLog(obj);
 					} catch (error) {
 						// Never let transport errors affect the main logger
-						console.error(`[HF Dataset ${logType}] Transport error (ignoring):`, error);
+						console.error(`[HF ${logType}] Transport error (ignoring):`, error);
 					}
 				}
 			},
@@ -457,13 +472,13 @@ export default async function (opts: HfTransportOptions = {}): Promise<Transform
 					try {
 						await hfLogger.destroy();
 					} catch (error) {
-						console.error(`[HF Dataset ${logType}] Error during close (ignoring):`, error);
+						console.error(`[HF ${logType}] Error during close (ignoring):`, error);
 					}
 				},
 			}
 		);
 	} catch (error) {
-		console.error(`[HF Dataset ${logType}] Failed to initialize, falling back to no-op:`, error);
+		console.error(`[HF ${logType}] Failed to initialize, falling back to no-op:`, error);
 		return createNoOpTransport('initialization failed', logType);
 	}
 }
