@@ -1,4 +1,6 @@
 import pino, { type Logger } from 'pino';
+import { recordHttpResponse } from './rate-limit-metrics.js';
+import { LOG_HTTP_EVENT } from './http-response-observer.js';
 import { DATASET_FLUSH_REQUEST, DATASET_FLUSHED_EVENT, type DatasetFlushedEvent } from './dataset-flush-protocol.js';
 
 /**
@@ -49,7 +51,16 @@ function transportStreamOf(logger: Logger): TransportStream | undefined {
 
 export function registerTransportLogger<T extends Logger>(logger: T, options: { datasetTargets?: number } = {}): T {
 	const stream = transportStreamOf(logger);
-	if (stream) registrations.add({ stream, datasetTargets: options.datasetTargets ?? 0 });
+	if (stream) {
+		registrations.add({ stream, datasetTargets: options.datasetTargets ?? 0 });
+		if (options.datasetTargets) {
+			stream.on(LOG_HTTP_EVENT, (hubApi, status) => {
+				if (typeof hubApi === 'boolean' && typeof status === 'number') {
+					recordHttpResponse(hubApi ? 'logHubApi' : 'logOther', status);
+				}
+			});
+		}
+	}
 	return logger;
 }
 

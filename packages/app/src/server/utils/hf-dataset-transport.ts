@@ -3,6 +3,7 @@ import { uploadFile } from '@huggingface/hub';
 import type { uploadFile as UploadFileFunction } from '@huggingface/hub';
 import { randomUUID } from 'node:crypto';
 import { parentPort } from 'node:worker_threads';
+import { LOG_HTTP_EVENT, observeFetchResponses } from './http-response-observer.js';
 import { handleDatasetFlushRequests } from './dataset-flush-protocol.js';
 import { validateConfiguredHubUrl } from './hub-url-policy.js';
 import { getLoggingTarget, type LoggingTarget } from './logging-target.js';
@@ -450,6 +451,10 @@ export default async function (opts: HfTransportOptions = {}): Promise<Transform
 			flushInterval: calculateFlushInterval(opts.flushInterval),
 			logType,
 		});
+		// Undici diagnostics are thread-local. Pino workers report only a fixed label and status.
+		const stopObserving = observeFetchResponses((source, status) => {
+			parentPort?.postMessage({ code: 'EVENT', name: LOG_HTTP_EVENT, args: [source === 'hubApi', status] });
+		}, opts.hubUrl || process.env.LOGGING_HUB_URL);
 		// Final upload on shutdown is requested over the worker port (see dataset-flush-protocol.ts),
 		// because thread-stream's end() blocks the main thread and kills slow close hooks after ~10s.
 		handleDatasetFlushRequests(parentPort, logType, async () => {
@@ -457,7 +462,7 @@ export default async function (opts: HfTransportOptions = {}): Promise<Transform
 			return hfLogger.getStatus().bufferSize;
 		});
 		// Return a proper Pino transport using async iterator pattern (recommended)
-		return build(
+		const stream = build(
 			async function (source) {
 				for await (const obj of source) {
 					// Process each log entry with error isolation
@@ -480,6 +485,8 @@ export default async function (opts: HfTransportOptions = {}): Promise<Transform
 				},
 			}
 		);
+		stream.once('close', stopObserving);
+		return stream;
 	} catch (error) {
 		console.error(`[HF ${logType}] Failed to initialize, falling back to no-op:`, error);
 		return createNoOpTransport('initialization failed', logType);
