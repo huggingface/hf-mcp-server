@@ -28,7 +28,9 @@ failed on the Hub. The logger retries the _same_ bytes at the _same_ path
 and queues newer records separately. A retry across midnight keeps the original
 partition. Do not append to or reuse a path for another batch.
 
-- `LOGGING_BATCH_SIZE` caps rows, not bytes. Size it for peak memory and throughput.
+- `LOGGING_BATCH_SIZE` triggers uploads by row count, not bytes. A slow upload
+  can leave a backlog; the next upload takes up to `max(10000, batch size)`
+  queued rows to avoid many sequential requests. Size memory accordingly.
 - One pending batch is protected. The waiting queue holds up to
   `max(10000, 2 × batch size)` records. Further arrivals evict the oldest
   waiting records with warnings. The queue is not durable across restarts.

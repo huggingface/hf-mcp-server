@@ -9,6 +9,7 @@ import { getLoggingTarget, type LoggingTarget } from './logging-target.js';
 import type { Transform } from 'node:stream';
 import safeStringify from 'fast-safe-stringify';
 
+const BACKLOG_ROWS = 10_000;
 const INITIAL_RETRY_MS = 1_000;
 const MAX_RETRY_MS = 60_000;
 const REDACTED_TOKEN = 'REDACTED_TOKEN';
@@ -106,7 +107,7 @@ export class HfDatasetLogger {
 		this.hubUrl = rawHubUrl ? validateConfiguredHubUrl(rawHubUrl, 'LOGGING_HUB_URL') : undefined;
 		const batchSize = options.batchSize ?? 100;
 		this.batchSize = Number.isSafeInteger(batchSize) && batchSize > 0 ? batchSize : 100;
-		this.maxBufferSize = Math.max(this.batchSize * 2, 10_000);
+		this.maxBufferSize = Math.max(this.batchSize * 2, BACKLOG_ROWS);
 		this.flushInterval = calculateFlushInterval(options.flushInterval);
 		this.sessionId = randomUUID();
 		this.uploadFunction = options.uploadFunction || uploadFile;
@@ -209,7 +210,9 @@ export class HfDatasetLogger {
 							: this.logType === 'Event'
 								? 'events'
 								: 'logs';
-		const logs = this.logBuffer.slice(0, this.batchSize);
+		// Batch size triggers a flush, not a throughput limit. Coalesce the backlog
+		// behind a slow write instead of needing one round trip per threshold.
+		const logs = this.logBuffer.slice(0, Math.max(this.batchSize, BACKLOG_ROWS));
 		const logData = logs
 			.map((log) => safeStringifyLog(log, this.sessionId, this.logType))
 			.filter(Boolean)

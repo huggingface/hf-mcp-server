@@ -289,7 +289,7 @@ describe('HfDatasetLogger', () => {
 			expect(logger.getStatus()).toMatchObject({ bufferSize: 15_000, dropped: 2, uploadInProgress: false });
 			await logger.destroy();
 			const batches = files(upload);
-			expect(batches).toHaveLength(4);
+			expect(batches).toHaveLength(3);
 			expect(batches[0]?.content).toBe(batches[1]?.content);
 			const firstQueued = await batches[2]?.content.text();
 			expect(firstQueued?.split('\n')[0]).toBe('{"time":1234,"seq":5002}');
@@ -421,7 +421,7 @@ describe('HfDatasetLogger', () => {
 			await vi.advanceTimersByTimeAsync(999);
 			expect(upload).toHaveBeenCalledTimes(attempts + 2);
 			await vi.advanceTimersByTimeAsync(1);
-			expect(upload).toHaveBeenCalledTimes(attempts + 6);
+			expect(upload).toHaveBeenCalledTimes(attempts + 3);
 			expect(logger.getStatus().bufferSize).toBe(0);
 		});
 
@@ -443,7 +443,7 @@ describe('HfDatasetLogger', () => {
 			expect(logger.getStatus().bufferSize).toBe(0);
 		});
 
-		it('drains a failed in-flight batch first on shutdown, then bounded newer batches and a partial tail', async () => {
+		it('drains a failed in-flight batch first on shutdown, then coalesces the backlog including the partial tail', async () => {
 			vi.useFakeTimers();
 			let fail!: () => void;
 			const upload = vi
@@ -462,15 +462,18 @@ describe('HfDatasetLogger', () => {
 			fail();
 			await closing;
 			const batches = files(upload);
-			expect(batches).toHaveLength(5);
+			expect(batches).toHaveLength(3);
 			expect(batches[0]?.content).toBe(batches[1]?.content);
-			expect(new Set(batches.map((batch) => batch.path)).size).toBe(4);
+			expect(new Set(batches.map((batch) => batch.path)).size).toBe(2);
 			const rows = await Promise.all(
 				batches
 					.slice(1)
 					.map(async ({ content }) => (await content.text()).split('\n').map((line) => JSON.parse(line).seq))
 			);
-			expect(rows).toEqual([[1, 2], [3, 4], [5, 6], [7]]);
+			expect(rows).toEqual([
+				[1, 2],
+				[3, 4, 5, 6, 7],
+			]);
 			expect(logger.getStatus().bufferSize).toBe(0);
 			expect(vi.getTimerCount()).toBe(0);
 		});
