@@ -1,12 +1,13 @@
 import type { ColumnDef } from '@tanstack/react-table';
-import { Card, CardContent } from './ui/card';
+import { Table, TableHeader, TableBody, TableHead, TableRow, TableCell } from './ui/table';
+import { Card, CardContent, CardHeader, CardTitle, CardDescription } from './ui/card';
 import { Badge } from './ui/badge';
 import { Activity, ArrowUpRight, Clock, Gauge, Network, ShieldCheck, Timer, Users, Wrench } from 'lucide-react';
 import { DataTable } from './data-table';
 import { createSortableHeader } from './data-table-utils';
 import { MetricTile, SectionHeader } from './DashboardPrimitives';
 import { formatCompactNumber } from '../lib/dashboard-utils';
-import type { TransportMetricsResponse } from '../../shared/transport-metrics.js';
+import type { RateLimitMetrics, TransportMetricsResponse } from '../../shared/transport-metrics.js';
 import { HfFsLiveMetricsCard } from './HfFsLiveMetricsCard';
 import { DynamicSpaceLiveMetricsCard } from './DynamicSpaceLiveMetricsCard';
 import { RuntimeMetricsCard } from './RuntimeMetricsCard';
@@ -76,6 +77,61 @@ function isRecentlyActive(lastSeen: string): boolean {
 function truncateClientName(name: string): string {
 	if (name.length <= 42) return name;
 	return `${name.slice(0, 35)}.....${name.slice(-5)}`;
+}
+
+const responseSources = [
+	['mcp', 'MCP responses'],
+	['whoami', 'Hub · whoami'],
+	['hubApi', 'Hub · other API'],
+	['datasetViewer', 'Dataset Viewer'],
+	['other', 'Other outbound'],
+	['logHubApi', 'Log uploads · Hub API'],
+	['logOther', 'Log uploads · other'],
+] as const satisfies ReadonlyArray<readonly [keyof RateLimitMetrics, string]>;
+
+function RateLimitCard({ counts }: { counts: RateLimitMetrics }) {
+	return (
+		<Card>
+			<CardHeader>
+				<CardTitle>HTTP rate limits</CardTitle>
+				<CardDescription>
+					Since startup. Upstream responses include retries. MCP counts only responses sent by this server, not edge
+					rejections.
+				</CardDescription>
+			</CardHeader>
+			<CardContent>
+				<Table>
+					<TableHeader>
+						<TableRow>
+							<TableHead>Source</TableHead>
+							<TableHead className="text-right">Responses</TableHead>
+							<TableHead className="text-right">429</TableHead>
+							<TableHead className="text-right">503</TableHead>
+							<TableHead className="text-right">Last 429</TableHead>
+						</TableRow>
+					</TableHeader>
+					<TableBody>
+						{responseSources.map(([key, label]) => {
+							const row = counts[key];
+							return (
+								<TableRow key={key} className="tabular-nums">
+									<TableCell>{label}</TableCell>
+									<TableCell className="text-right">{row.responses.toLocaleString()}</TableCell>
+									<TableCell className="text-right">
+										{row.http429 ? <Badge variant="destructive">{row.http429.toLocaleString()}</Badge> : '0'}
+									</TableCell>
+									<TableCell className="text-right">{row.http503.toLocaleString()}</TableCell>
+									<TableCell className="text-right text-muted-foreground" title={row.last429At ?? undefined}>
+										{row.last429At ? formatRelativeTime(row.last429At) : '—'}
+									</TableCell>
+								</TableRow>
+							);
+						})}
+					</TableBody>
+				</Table>
+			</CardContent>
+		</Card>
+	);
 }
 
 interface StatelessTransportMetricsProps {
@@ -304,6 +360,7 @@ export function StatelessTransportMetrics({ metrics }: StatelessTransportMetrics
 				/>
 			</div>
 
+			{metrics.rateLimits ? <RateLimitCard counts={metrics.rateLimits} /> : null}
 			{metrics.runtimeMetrics ? <RuntimeMetricsCard metrics={metrics.runtimeMetrics} /> : null}
 			{hfFsMetrics ? <HfFsLiveMetricsCard metrics={hfFsMetrics} /> : null}
 			{metrics.dynamicSpaceMetrics ? <DynamicSpaceLiveMetricsCard metrics={metrics.dynamicSpaceMetrics} /> : null}

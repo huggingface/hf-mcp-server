@@ -275,7 +275,20 @@ export interface SessionData {
 	protocolVersion?: string;
 }
 
+export interface HttpResponseCounts {
+	responses: number;
+	http429: number;
+	http503: number;
+	last429At: string | null;
+}
+
+export type RateLimitMetrics = Record<
+	'mcp' | 'whoami' | 'hubApi' | 'datasetViewer' | 'other' | 'logHubApi' | 'logOther',
+	HttpResponseCounts
+>;
+
 export interface TransportMetricsResponse {
+	rateLimits?: RateLimitMetrics;
 	transport: TransportType;
 	isStateless: boolean;
 	startupTime: string; // ISO date string

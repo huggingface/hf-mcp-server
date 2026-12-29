@@ -319,6 +319,18 @@ hf spaces volumes set <org>/<space> -v hf://buckets/huggingface/skills:/mnt/hf-s
 hf spaces variables add <org>/<space> -e HF_SKILLS_DIR=/mnt/hf-skills/distribution/latest
 ```
 
+### Monitoring HTTP rate limits
+
+The HTTP dashboard and `GET /api/transport-metrics` (`rateLimits`) separate completed `/mcp` responses from outbound HTTP attempts. Each row has `responses`, `http429`, `http503` and `last429At` (UTC or `null`). No request URLs, headers or identities are exported by these counters.
+
+- `mcp`: responses finished by this server, not rejections at a CDN or proxy. Compare with ingress metrics.
+- `whoami`, `hubApi`, `datasetViewer`, `other`: Node fetch/Undici responses in the HTTP process, grouped by whoami, remaining Hub API, Dataset Viewer and everything else. These include retries, redirects and background calls. A tool error can still return HTTP 200; throttled auth validation can return 503 in strict mode.
+- `logHubApi`, `logOther`: Hub API and other HTTP responses in the log upload threads, **not** batches or log rows. One upload can involve multiple requests. Non-Undici traffic and failures before response headers are not counted.
+
+Before changing log storage, scrape the existing metrics endpoint every minute and retain only `startupTime` and `rateLimits`. Compare five-minute deltas for `http429 / responses` by source, and `logHubApi.responses` per 1,000 MCP responses at similar traffic levels before and after cutover. Skip zero denominators and intervals crossing restarts. In cluster mode use the supervisor totals and check `runtimeMetrics.cluster.ipcDropped`. A simultaneous spike suggests a shared limit but does not establish that callers and logging share a quota.
+
+[Example dashboard with synthetic counters](docs/http-rate-limits.png)
+
 ### Proxy tools (Streamable HTTP via CSV)
 
 You can load proxy tool definitions at startup by setting `PROXY_TOOLS_CSV` to a **HTTPS URL** or a **local file path**.

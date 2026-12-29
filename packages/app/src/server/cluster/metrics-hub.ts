@@ -16,6 +16,7 @@ import { definitionTagsStats } from '../definition-tags/stats.js';
 import { getPtcMetrics } from '../ptc/metrics.js';
 import { ClusterSessionStore, SessionRegistry, type SessionListResult } from '../sessions/session-registry.js';
 import { getSkillCatalogStatus } from '../skills/skill-catalog-cache.js';
+import { getRateLimitMetrics } from '../utils/rate-limit-metrics.js';
 import { apiMetrics } from '../utils/api-metrics.js';
 import { getDynamicSpaceLiveMetrics } from '../utils/dynamic-space-live-metrics.js';
 import { gradioMetrics } from '../utils/gradio-metrics.js';
@@ -837,6 +838,7 @@ export class ClusterMetricsHub {
 		formattedMetrics.hfFsMetrics = getHfFsLiveMetrics();
 		formattedMetrics.dynamicSpaceMetrics = getDynamicSpaceLiveMetrics();
 		formattedMetrics.runtimeMetrics = this.buildClusterRuntimeMetrics();
+		formattedMetrics.rateLimits = getRateLimitMetrics();
 		if (this.externalApiMode) {
 			formattedMetrics.apiMetrics = apiMetrics.getMetrics();
 		}
