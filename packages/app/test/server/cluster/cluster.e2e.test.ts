@@ -100,6 +100,7 @@ describe('Cluster mode E2E (2 workers + Mock Hub)', () => {
 			ANALYTICS_MODE: 'true',
 			MCP_WORKER_HEADER: 'true',
 			METRICS_PAGE_PASSWORD: 'e2epass',
+			LOGGING_BUCKET_ID: '',
 			LOGGING_DATASET_ID: 'hf-internal/mcp-cluster-e2e',
 			LOGGING_HF_TOKEN: 'hf_e2e_logging_token',
 			LOGGING_HUB_URL: mockHub.baseUrl,
@@ -484,6 +485,7 @@ describe('Cluster mode E2E (2 workers + Mock Hub)', () => {
 		delete baseEnv.VITEST;
 		delete baseEnv.VITEST_POOL_ID;
 		delete baseEnv.VITEST_WORKER_ID;
+		delete baseEnv.LOGGING_BUCKET_ID;
 		delete baseEnv.LOGGING_DATASET_ID;
 		delete baseEnv.LOGGING_HF_TOKEN;
 		delete baseEnv.USER_CONFIG_API;
@@ -565,6 +567,7 @@ describe('Cluster mode E2E (2 workers + Mock Hub)', () => {
 		delete env.VITEST;
 		delete env.VITEST_POOL_ID;
 		delete env.VITEST_WORKER_ID;
+		delete env.LOGGING_BUCKET_ID;
 		delete env.LOGGING_DATASET_ID;
 		delete env.LOGGING_HF_TOKEN;
 		delete env.USER_CONFIG_API;
@@ -647,6 +650,7 @@ describe('Cluster mode E2E (2 workers + Mock Hub)', () => {
 		delete env.VITEST;
 		delete env.VITEST_POOL_ID;
 		delete env.VITEST_WORKER_ID;
+		delete env.LOGGING_BUCKET_ID;
 		delete env.LOGGING_DATASET_ID;
 		delete env.LOGGING_HF_TOKEN;
 		delete env.USER_CONFIG_API;
@@ -775,6 +779,7 @@ shared_proxy,http://127.0.0.1:${String(upstreamPort)}/mcp,JSON,true,false
 		delete env.VITEST;
 		delete env.VITEST_POOL_ID;
 		delete env.VITEST_WORKER_ID;
+		delete env.LOGGING_BUCKET_ID;
 		delete env.LOGGING_DATASET_ID;
 		delete env.LOGGING_HF_TOKEN;
 		delete env.USER_CONFIG_API;
@@ -914,6 +919,7 @@ broken_proxy,http://127.0.0.1:${String(brokenPort)}/mcp,JSON,true,false
 		delete env.VITEST;
 		delete env.VITEST_POOL_ID;
 		delete env.VITEST_WORKER_ID;
+		delete env.LOGGING_BUCKET_ID;
 		delete env.LOGGING_DATASET_ID;
 		delete env.LOGGING_HF_TOKEN;
 		delete env.LOGGING_HUB_URL;

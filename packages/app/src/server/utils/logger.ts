@@ -1,6 +1,7 @@
 import pino, { type Logger, type LoggerOptions, type Level } from 'pino';
 import { fileURLToPath } from 'url';
 import { dirname, join } from 'path';
+import { getLoggingTarget } from './logging-target.js';
 import { registerTransportLogger } from './transport-loggers.js';
 import { forward, isClusterWorker } from '../cluster/ipc.js';
 
@@ -10,7 +11,7 @@ const activeTransport = process.env.TRANSPORT || '';
 const destination = activeTransport.toUpperCase() === 'STDIO' ? 2 : 1; // 2 = stderr, 1 = stdout
 
 const logLevel = (process.env.LOG_LEVEL?.toLowerCase() || 'info') as Level;
-const hfLoggingEnabled = !!process.env.LOGGING_DATASET_ID;
+const loggingTarget = getLoggingTarget();
 
 // Get the current file's directory in ES modules
 const __filename = fileURLToPath(import.meta.url);
@@ -35,16 +36,13 @@ function createLogger(): Logger {
 	}
 
 	// Setup HF logging if enabled
-	if (hfLoggingEnabled) {
-		const datasetId = process.env.LOGGING_DATASET_ID;
+	if (loggingTarget) {
 		const hfToken = process.env.LOGGING_HF_TOKEN || process.env.DEFAULT_HF_TOKEN;
 
 		if (!hfToken) {
-			console.warn(
-				'[Logger] HF Dataset logging disabled: No HF token found (set LOGGING_HF_TOKEN or DEFAULT_HF_TOKEN)'
-			);
+			console.warn('[Logger] HF logging disabled: No HF token found (set LOGGING_HF_TOKEN or DEFAULT_HF_TOKEN)');
 		} else {
-			console.log(`[Logger] HF Dataset logging enabled for dataset: ${datasetId}`);
+			console.log(`[Logger] HF logging enabled for ${loggingTarget.type}: ${loggingTarget.name}`);
 
 			try {
 				const transportPath = join(__dirname, 'hf-dataset-transport.js');
@@ -59,7 +57,7 @@ function createLogger(): Logger {
 							destination,
 						},
 					},
-					// HF dataset output
+					// HF log output
 					{
 						target: transportPath,
 						level: logLevel,
