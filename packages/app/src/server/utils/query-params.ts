@@ -29,6 +29,8 @@ export function extractQueryParamsToHeaders(req: Request, headers: Record<string
 	}
 	if (gradio || gradioHeader) {
 		headers['x-mcp-gradio'] = 'none';
+	} else if (headers['x-mcp-gradio'] !== undefined) {
+		delete headers['x-mcp-gradio'];
 	}
 	if (streamable) {
 		headers['x-mcp-streamable'] = streamable;

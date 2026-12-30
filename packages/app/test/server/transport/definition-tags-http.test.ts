@@ -75,6 +75,17 @@ async function withClient(
 }
 
 describe('HTTP definition tags context', () => {
+	it.each(ERAS)('treats legacy gradio=all as default during discovery and calls (%s)', async (version) => {
+		const { factory, callback } = createFixtureFactory();
+		await withClient(factory, 'gradio=all', version, async (client) => {
+			const listing = await client.listTools();
+			expect(listing.tools.map((tool) => tool.name)).toContain('hf_whoami');
+			expect(factory.mock.calls.at(-1)?.[0]).not.toHaveProperty('x-mcp-gradio');
+			await client.callTool({ name: 'hf_whoami', arguments: {} });
+			expect(callback).toHaveBeenCalledOnce();
+		});
+	});
+
 	it.each(ERAS)('eligible (named bouquet): tags, discovery, and memo-checked calls (%s)', async (version) => {
 		resetDefinitionTagsMemo();
 		const { factory, callback } = createFixtureFactory();

@@ -106,6 +106,17 @@ describe('extractQueryParamsToHeaders', () => {
 	});
 
 	it.each([
+		[{ gradio: 'all' }, {}],
+		[{}, { 'x-mcp-gradio': ' ALL ' }],
+		[{ gradio: 'All' }, { 'x-mcp-gradio': 'all' }],
+	])('treats standalone Gradio all as the default for query %j and headers %j', (query, headers) => {
+		extractQueryParamsToHeaders({ query } as Request, headers);
+		expect(headers).not.toHaveProperty('x-mcp-gradio');
+	});
+
+	it.each([
+		[{ gradio: 'none' }, { 'x-mcp-gradio': 'all' }],
+		[{ gradio: 'all' }, { 'x-mcp-gradio': 'none' }],
 		[{ gradio: 'none' }, {}],
 		[{}, { 'x-mcp-gradio': ' NONE ' }],
 		[{ gradio: 'None' }, { 'x-mcp-gradio': 'none' }],
@@ -117,6 +128,10 @@ describe('extractQueryParamsToHeaders', () => {
 	it.each([
 		[{ gradio: 'owner/space' }, {}],
 		[{ gradio: 'none,owner/space' }, {}],
+		[{ gradio: 'all,owner/space' }, {}],
+		[{ gradio: ['all', 'owner/space'] }, {}],
+		[{ gradio: 'all' }, { 'x-mcp-gradio': 'owner/space' }],
+		[{ gradio: 'owner/space' }, { 'x-mcp-gradio': 'all' }],
 		[{ gradio: '' }, {}],
 		[{ gradio: ['none', 'owner/space'] }, {}],
 		[{}, { 'x-mcp-gradio': 'owner/space' }],

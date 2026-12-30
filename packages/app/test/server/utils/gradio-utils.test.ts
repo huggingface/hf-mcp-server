@@ -1,5 +1,49 @@
-import { describe, it, expect } from 'vitest';
-import { isGradioTool, createGradioToolName, isValidGradioSpaceId } from '../../../src/server/utils/gradio-utils.js';
+import { describe, it, expect, vi } from 'vitest';
+import {
+	isGradioTool,
+	createGradioToolName,
+	isValidGradioSpaceId,
+	parseGradioOption,
+} from '../../../src/server/utils/gradio-utils.js';
+import { logger } from '../../../src/server/utils/logger.js';
+
+describe('parseGradioOption', () => {
+	it('summarizes rejections per source and minute without retaining supplied values', () => {
+		vi.useFakeTimers();
+		const warn = vi.spyOn(logger, 'warn').mockImplementation(() => {});
+		try {
+			const values = ['org/private', 'other/site', '', 'a/b,c/d', ['a/b', 'none'], 'secret?token'];
+			for (const value of values) {
+				expect(() => parseGradioOption(value, 'query')).toThrow('https://huggingface.co/settings/mcp');
+			}
+			expect(() => parseGradioOption('org/private', 'header')).toThrow();
+			expect(parseGradioOption('none', 'query')).toBe('none');
+			expect(parseGradioOption(' ALL ', 'header')).toBeUndefined();
+			expect(warn).not.toHaveBeenCalled();
+
+			vi.advanceTimersByTime(60_000);
+			const common = { reason: 'unsupported_gradio_option', windowSeconds: 60 };
+			expect(warn.mock.calls).toEqual([
+				[
+					{ ...common, source: 'query', counts: { spaceId: 2, empty: 1, list: 1, repeated: 1, other: 1 } },
+					'Rejected unsupported Gradio options',
+				],
+				[{ ...common, source: 'header', counts: { spaceId: 1 } }, 'Rejected unsupported Gradio options'],
+			]);
+
+			expect(() => parseGradioOption('', 'query')).toThrow();
+			vi.advanceTimersByTime(120_000);
+			expect(warn).toHaveBeenCalledTimes(3);
+			expect(warn).toHaveBeenLastCalledWith(
+				{ ...common, source: 'query', counts: { empty: 1 } },
+				'Rejected unsupported Gradio options'
+			);
+		} finally {
+			warn.mockRestore();
+			vi.useRealTimers();
+		}
+	});
+});
 
 describe('isValidGradioSpaceId', () => {
 	it.each(['a/b', 'Org-1/My_model.v2', `owner/${'a'.repeat(96)}`])('accepts %s', (name) => {

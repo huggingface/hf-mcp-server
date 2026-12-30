@@ -80,13 +80,49 @@ export function createGradioToolName(
 	return `${prefix}${indexStr}_${sanitizedName}`;
 }
 
+type GradioOptionSource = 'query' | 'header';
+
+function rejectedOptionKind(value: unknown) {
+	if (Array.isArray(value)) return 'repeated';
+	if (typeof value !== 'string') return 'other';
+	const option = value.trim();
+	if (!option) return 'empty';
+	if (option.includes(',')) return 'list';
+	return isValidGradioSpaceId(option) ? 'spaceId' : 'other';
+}
+
+// Keep only fixed categories, never raw options. HTTP metrics still count each rejected request.
+const rejections = new Map<GradioOptionSource, Record<string, number>>();
+
+function recordRejection(source: GradioOptionSource, kind: ReturnType<typeof rejectedOptionKind>): void {
+	let counts = rejections.get(source);
+	if (!counts) {
+		counts = {};
+		rejections.set(source, counts);
+		setTimeout(() => {
+			rejections.delete(source);
+			logger.warn(
+				{ reason: 'unsupported_gradio_option', source, counts, windowSeconds: 60 },
+				'Rejected unsupported Gradio options'
+			);
+		}, 60_000).unref();
+	}
+	counts[kind] = (counts[kind] ?? 0) + 1;
+}
+
 // Explicit Space selection is unsupported. Never fall back to a different saved Space for an old URL.
-export function parseGradioOption(value: unknown, source: 'query' | 'header'): 'none' | undefined {
+export function parseGradioOption(value: unknown, source: GradioOptionSource): 'none' | undefined {
 	if (value === undefined) return undefined;
-	if (typeof value === 'string' && value.trim().toLowerCase() === 'none') return 'none';
-	// Do not log the supplied value: it may contain sensitive data.
-	logger.warn({ reason: 'unsupported_gradio_option', source }, 'Rejected unsupported Gradio option');
-	throw new Error('gradio and x-mcp-gradio only support "none". Manage saved Spaces in MCP settings.');
+	if (typeof value === 'string') {
+		const option = value.trim().toLowerCase();
+		if (option === 'none') return 'none';
+		// Legacy clients send "all" for the default, not an explicit Space selection.
+		if (option === 'all') return undefined;
+	}
+	recordRejection(source, rejectedOptionKind(value));
+	throw new Error(
+		'gradio and x-mcp-gradio only support "none" or "all". Remove the option and connect Spaces at https://huggingface.co/settings/mcp.'
+	);
 }
 
 const SPACE_ID_PART = /^\w(?:[\w.-]{0,94}\w)?$/;
