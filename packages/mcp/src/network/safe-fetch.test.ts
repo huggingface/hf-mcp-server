@@ -266,6 +266,17 @@ describe('createTimeoutFetch', () => {
 		await expect(pending).rejects.toThrow('cancelled by caller');
 	});
 
+	it.each(['0', '-1'])('adds no deadline and preserves caller cancellation with HF_API_TIMEOUT=%s', async (value) => {
+		vi.stubEnv('HF_API_TIMEOUT', value);
+		const fetchMock = vi.fn<typeof fetch>().mockResolvedValue(new Response('ok'));
+		vi.stubGlobal('fetch', fetchMock);
+		const { signal } = new AbortController();
+
+		await createTimeoutFetch()('https://huggingface.co/api/models/a/b', { signal });
+
+		expect(fetchMock.mock.calls[0]?.[1]?.signal).toBe(signal);
+	});
+
 	it('uses HF_API_TIMEOUT when no timeout is given', async () => {
 		vi.stubEnv('HF_API_TIMEOUT', '20');
 		vi.stubGlobal('fetch', stalledFetch());
