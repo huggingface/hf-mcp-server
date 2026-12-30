@@ -16,11 +16,29 @@ export const EVENTS_STREAM_METHOD = 'events/stream';
 export const EVENTS_SUBSCRIBE_METHOD = 'events/subscribe';
 export const EVENTS_UNSUBSCRIBE_METHOD = 'events/unsubscribe';
 
+/** The SEP-3415 methods that carry `params.name` and so an `Mcp-Name` header. */
+const NAMED_EVENT_METHODS: readonly string[] = [
+	EVENTS_POLL_METHOD,
+	EVENTS_STREAM_METHOD,
+	EVENTS_SUBSCRIBE_METHOD,
+	EVENTS_UNSUBSCRIBE_METHOD,
+];
+
+/** Every SEP-3415 method this server answers. */
+export const EVENT_METHODS: ReadonlySet<string> = new Set([EVENTS_LIST_METHOD, ...NAMED_EVENT_METHODS]);
+
+export function isEventMethod(method: unknown): boolean {
+	return typeof method === 'string' && EVENT_METHODS.has(method);
+}
+
 // SEP-3415 error code for an unknown or unavailable event.
 const NOT_FOUND = -32023;
 
 // SEP-3415 error code for a delivery mode an event type does not offer.
 const UNSUPPORTED = -32026;
+
+// SEP-3415 error code for a principal that may not make this request.
+const FORBIDDEN = -32024;
 
 // Core transport code for a routing header that disagrees with the body.
 export const HEADER_MISMATCH = -32020;
@@ -152,11 +170,12 @@ export function eventsNameHeaderMismatch(
 	const request = body as { method?: unknown; params?: { name?: unknown } } | undefined;
 	const name = request?.params?.name;
 	// A missing or non-string name is the handler's InvalidParams, not a header problem.
-	if (request?.method !== EVENTS_POLL_METHOD || typeof name !== 'string') return null;
+	if (!NAMED_EVENT_METHODS.some((method) => method === request?.method) || typeof name !== 'string') return null;
 	if (standardHeaders !== undefined && !passesPrecedingModernLadderRungs(body, standardHeaders)) return null;
-	if (typeof header !== 'string') return 'Mcp-Name header is required for events/poll';
+	const required = `Mcp-Name header is required for ${String(request?.method)}`;
+	if (typeof header !== 'string') return required;
 	const normalized = stripHttpOws(header);
-	if (!normalized && name !== '') return 'Mcp-Name header is required for events/poll';
+	if (!normalized && name !== '') return required;
 	const decoded = decodeMcpNameHeader(normalized);
 	if (decoded === undefined) return 'Mcp-Name header carries an invalid Base64 sentinel value';
 	return decoded === name ? null : 'Mcp-Name header does not match params.name';
@@ -180,7 +199,11 @@ export function supportsEventsProtocol(
 	);
 }
 
-export function registerEvents(server: McpServer, jobOptions?: JobEventsOptions): void {
+/**
+ * @param principal the authenticated user, if any. Webhook operations (`events/subscribe`,
+ * `events/unsubscribe`) without one get `Forbidden`, as SEP-3415 requires.
+ */
+export function registerEvents(server: McpServer, jobOptions?: JobEventsOptions, principal?: string): void {
 	const pollJob = jobOptions && createJobPoller(jobOptions);
 	const events = pollJob ? [JOB_STATUS_CHANGED_DESCRIPTOR, CHANGELOG_DESCRIPTOR] : [CHANGELOG_DESCRIPTOR];
 
@@ -208,11 +231,19 @@ export function registerEvents(server: McpServer, jobOptions?: JobEventsOptions)
 	// Every event type here offers poll only. Push and webhook requests get Unsupported, so a
 	// client can tell a mode this server lacks from a server without the extension.
 	const names = new Set(events.map((event) => event.name));
+	const requirePrincipal = (): void => {
+		if (!principal) {
+			throw new ProtocolError(FORBIDDEN as ProtocolErrorCode, 'Forbidden', {
+				reason: 'Webhook subscriptions require an authenticated principal',
+			});
+		}
+	};
 	for (const [method, mode] of [
 		[EVENTS_STREAM_METHOD, 'push'],
 		[EVENTS_SUBSCRIBE_METHOD, 'webhook'],
 	] as const) {
 		server.server.setRequestHandler(method, { params: EventsNamedParamsSchema }, ({ name }): ServerResult => {
+			if (mode === 'webhook') requirePrincipal();
 			if (!names.has(name)) {
 				throw new ProtocolError(NOT_FOUND as ProtocolErrorCode, 'NotFound', { kind: 'event' });
 			}
@@ -223,6 +254,7 @@ export function registerEvents(server: McpServer, jobOptions?: JobEventsOptions)
 		});
 	}
 	server.server.setRequestHandler(EVENTS_UNSUBSCRIBE_METHOD, { params: z.looseObject({}) }, (): ServerResult => {
+		requirePrincipal();
 		throw new ProtocolError(NOT_FOUND as ProtocolErrorCode, 'NotFound', { kind: 'subscription' });
 	});
 }

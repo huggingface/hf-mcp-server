@@ -56,6 +56,7 @@ import {
 	EVENTS_EXTENSION,
 	EVENTS_LIST_METHOD,
 	EVENTS_POLL_METHOD,
+	EVENT_METHODS,
 	HEADER_MISMATCH,
 	eventNameForMetrics,
 	eventsNameHeaderMismatch,
@@ -99,8 +100,6 @@ const RESOURCE_METHODS = new Set([
 	RESOURCES_DIRECTORY_READ_METHOD,
 ]);
 const SKILL_METHODS = new Set([SKILLS_LIST_METHOD, SKILLS_GET_METHOD]);
-// Experimental SEP-3415 methods. The full server registers them only when events are enabled.
-const EVENT_METHODS = new Set([EVENTS_LIST_METHOD, EVENTS_POLL_METHOD]);
 const FULL_SERVER_METHODS = new Set([
 	'tools/list',
 	'tools/call',

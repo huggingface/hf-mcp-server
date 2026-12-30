@@ -1208,6 +1208,106 @@ describe('StatelessHttpTransport', () => {
 			}
 		});
 
+		it('routes events/stream, events/subscribe and events/unsubscribe to the full server and checks Mcp-Name', async () => {
+			process.env.MCP_EVENTS_ENABLED = 'true';
+			const whoamiSpy = vi.spyOn(hfWhoamiClient, 'fetchHfWhoami').mockResolvedValue({
+				name: 'alice',
+				id: 'user-1',
+				type: 'user',
+				orgs: [],
+			});
+			const app = express();
+			app.use(express.json());
+			const skipGradioFlags: Array<boolean | undefined> = [];
+			const serverFactory: ServerFactory = vi.fn(async (headers, _settings, skipGradio) => {
+				skipGradioFlags.push(skipGradio);
+				const server = new McpServer({ name: 'event-modes-test', version: '1.0.0' });
+				// As in mcp-server.ts, the principal is the authenticated user, if any.
+				registerEvents(server, undefined, headers?.['authorization'] ? 'alice' : undefined);
+				return { server, enabledToolIds: [] };
+			});
+			transport = new StatelessHttpTransport(serverFactory, app, vi.fn());
+			await transport.initialize();
+
+			const httpServer = app.listen(0);
+			try {
+				await new Promise<void>((resolve, reject) => {
+					httpServer.once('listening', resolve);
+					httpServer.once('error', reject);
+				});
+				const address = httpServer.address();
+				if (!address || typeof address === 'string') {
+					throw new Error('Expected the test server to listen on a TCP port');
+				}
+				const mcpUrl = `http://127.0.0.1:${address.port}/mcp`;
+
+				let id = 0;
+				const send = async (method: string, options: { name?: string; auth?: boolean } = {}) => {
+					const headers: Record<string, string> = {
+						'Content-Type': 'application/json',
+						Accept: 'application/json, text/event-stream',
+						'MCP-Protocol-Version': '2026-07-28',
+						'Mcp-Method': method,
+					};
+					if (options.name !== undefined) headers['Mcp-Name'] = options.name;
+					if (options.auth !== false) headers['Authorization'] = 'Bearer hf_test';
+					const res = await fetch(mcpUrl, {
+						method: 'POST',
+						headers,
+						body: JSON.stringify({
+							jsonrpc: '2.0',
+							id: ++id,
+							method,
+							params: {
+								name: 'changelog.published',
+								arguments: {},
+								...(method === 'events/subscribe'
+									? { delivery: { mode: 'webhook', url: 'https://example.com/hook' } }
+									: {}),
+								_meta: { 'io.modelcontextprotocol/protocolVersion': '2026-07-28' },
+							},
+						}),
+					});
+					return { status: res.status, body: (await res.json()) as { error?: { code?: number; data?: unknown } } };
+				};
+
+				const flagsBefore = skipGradioFlags.length;
+				const stream = await send('events/stream', { name: 'changelog.published' });
+				expect(stream.body.error).toMatchObject({ code: -32026, data: { feature: 'deliveryMode', value: 'push' } });
+				const subscribe = await send('events/subscribe', { name: 'changelog.published' });
+				expect(subscribe.body.error).toMatchObject({
+					code: -32026,
+					data: { feature: 'deliveryMode', value: 'webhook' },
+				});
+				const unsubscribe = await send('events/unsubscribe', { name: 'changelog.published' });
+				expect(unsubscribe.body.error).toMatchObject({ code: -32023, data: { kind: 'subscription' } });
+				// The full server answered all three, without Gradio discovery.
+				expect(skipGradioFlags.slice(flagsBefore)).toEqual([true, true, true]);
+
+				// Webhook operations without an authenticated principal are Forbidden.
+				for (const method of ['events/subscribe', 'events/unsubscribe']) {
+					const anonymous = await send(method, { name: 'changelog.published', auth: false });
+					expect(anonymous.body.error?.code).toBe(-32024);
+				}
+
+				// A missing or mismatched Mcp-Name is 400 HeaderMismatch on every named event method.
+				for (const method of ['events/stream', 'events/subscribe', 'events/unsubscribe']) {
+					for (const name of [undefined, 'job.status_changed']) {
+						const rejected = await send(method, { name });
+						expect(rejected.status).toBe(400);
+						expect(rejected.body.error).toMatchObject({ code: -32020 });
+					}
+				}
+			} finally {
+				whoamiSpy.mockRestore();
+				delete process.env.MCP_EVENTS_ENABLED;
+				await new Promise<void>((resolve, reject) => {
+					httpServer.close((error) => (error ? reject(error) : resolve()));
+				});
+				await transport.cleanup();
+			}
+		});
+
 		it('records capability advertisements, poll outcomes, and dataset log calls over modern HTTP', async () => {
 			process.env.MCP_EVENTS_ENABLED = 'true';
 			const whoamiSpy = vi.spyOn(hfWhoamiClient, 'fetchHfWhoami').mockResolvedValue({

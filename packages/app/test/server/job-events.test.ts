@@ -97,6 +97,17 @@ describe('job events', () => {
 		expect(eventsNameHeaderMismatch(poll, '=?base64?//8=?=', stdHeaders)).toMatch(/invalid Base64/i);
 		expect(eventsNameHeaderMismatch(poll, 'job.deleted', stdHeaders)).toMatch(/does not match/);
 
+		// The same check applies to every named event method, not just events/poll.
+		for (const method of ['events/stream', 'events/subscribe', 'events/unsubscribe']) {
+			const request = { ...poll, method, params: { ...poll.params } };
+			const headers = { protocolVersion: '2026-07-28', mcpMethod: method };
+			expect(eventsNameHeaderMismatch(request, JOB_STATUS_CHANGED, headers)).toBeNull();
+			expect(eventsNameHeaderMismatch(request, undefined, headers)).toMatch(new RegExp(`required for ${method}`));
+			expect(eventsNameHeaderMismatch(request, 'job.deleted', headers)).toMatch(/does not match/);
+		}
+		// events/list carries no name and no header.
+		expect(eventsNameHeaderMismatch({ ...poll, method: 'events/list', params: {} }, undefined)).toBeNull();
+
 		// Empty event name with matching empty header passes header check so handler can return NotFound.
 		expect(eventsNameHeaderMismatch({ method: EVENTS_POLL_METHOD, params: { name: '' } }, '')).toBeNull();
 

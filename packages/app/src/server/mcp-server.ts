@@ -60,8 +60,7 @@ import { extractAuthBouquetAndMix } from './utils/auth-utils.js';
 import { ToolSelectionStrategy, type ToolSelectionContext } from './utils/tool-selection-strategy.js';
 import { registerCapabilities } from './utils/capability-utils.js';
 import {
-	EVENTS_LIST_METHOD,
-	EVENTS_POLL_METHOD,
+	isEventMethod,
 	eventsEnabled,
 	registerEvents,
 	supportsEventsProtocol,
@@ -307,8 +306,7 @@ export const createServerFactory = (sharedApiClient: McpApiClient): ServerFactor
 		// Skills-over-MCP is served only on HTTP transports. STDIO creates one
 		// long-lived server and cannot atomically replace its registered resource
 		// namespace when a bucket snapshot refreshes.
-		const isEventsRequest =
-			headers?.['mcp-method'] === EVENTS_LIST_METHOD || headers?.['mcp-method'] === EVENTS_POLL_METHOD;
+		const isEventsRequest = isEventMethod(headers?.['mcp-method']);
 		const rawSkillCatalog = headers === null || isEventsRequest ? null : await getSkillCatalog();
 		// Some clients (e.g. cursor-vscode) flood the resource surface; deny them the
 		// Skills resources entirely — not registered and not advertised.
@@ -399,7 +397,7 @@ export const createServerFactory = (sharedApiClient: McpApiClient): ServerFactor
 			});
 			if (hasEvents) {
 				const hasJobsTool = enabledToolIds.some((id) => id.startsWith('hf_job'));
-				registerEvents(server, hfToken && hasJobsTool ? { hfToken, username } : undefined);
+				registerEvents(server, hfToken && hasJobsTool ? { hfToken, username } : undefined, username);
 			}
 			const ptcSkillCatalog = selectSkillCatalog({
 				profile: 'ptc',
@@ -441,7 +439,7 @@ export const createServerFactory = (sharedApiClient: McpApiClient): ServerFactor
 
 		const hasJobsTool = enabledLegacyTools.has(HF_JOBS_TOOL_CONFIG.name);
 		if (hasEvents) {
-			registerEvents(server, hfToken && hasJobsTool ? { hfToken, username } : undefined);
+			registerEvents(server, hfToken && hasJobsTool ? { hfToken, username } : undefined, username);
 		}
 
 		const rawNoImageHeader = headers?.['x-mcp-no-image-content'];
