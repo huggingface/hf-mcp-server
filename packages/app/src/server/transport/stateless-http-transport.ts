@@ -1096,10 +1096,11 @@ export class StatelessHttpTransport extends BaseTransport {
 		const startTime = Date.now();
 		const requestId = randomUUID();
 		const headers = req.headers as Record<string, string>;
-		extractQueryParamsToHeaders(req, headers);
 		try {
+			extractQueryParamsToHeaders(req, headers);
 			validatePtcMix(headers);
 		} catch (error) {
+			this.trackError(400);
 			res.status(400).json(JsonRpcErrors.invalidRequest(extractJsonRpcId(req.body), (error as Error).message));
 			return;
 		}
@@ -1415,10 +1416,11 @@ export class StatelessHttpTransport extends BaseTransport {
 
 		// Check HF token validity if present
 		const headers = req.headers as Record<string, string>;
-		extractQueryParamsToHeaders(req, headers);
 		try {
+			extractQueryParamsToHeaders(req, headers);
 			validatePtcMix(headers);
 		} catch (error) {
+			this.trackError(400);
 			res.status(400).json(JsonRpcErrors.invalidRequest(extractJsonRpcId(req.body), (error as Error).message));
 			return;
 		}

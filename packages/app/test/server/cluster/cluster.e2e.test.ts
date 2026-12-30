@@ -5,6 +5,7 @@ import { createServer } from 'node:net';
 import os from 'node:os';
 import path from 'node:path';
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
+import type { RateLimitMetrics } from '../../../src/shared/transport-metrics.js';
 import { startMockHub, type MockHubHandle } from '../../support/mock-hub.js';
 
 const APP_ROOT = path.resolve(import.meta.dirname, '../../..');
@@ -42,6 +43,7 @@ async function waitFor<T>(fn: () => Promise<T | undefined>, timeoutMs: number, i
 }
 
 interface TransportMetricsApi {
+	rateLimits: RateLimitMetrics;
 	requests: { total: number };
 	connections: { uniqueUsers?: number; unauthorized: number };
 	sessionLifecycle?: { created: number; deleted: number };
@@ -89,7 +91,7 @@ describe('Cluster mode E2E (2 workers + Mock Hub)', () => {
 	});
 
 	it('serves cross-worker sessions, aggregates metrics & PTC, survives worker SIGKILL, and flushes dataset logs on SIGTERM', async () => {
-		mockHub = await startMockHub();
+		mockHub = await startMockHub({ failUploadsCount: 1, failUploadStatus: 429 });
 		const port = await getFreePort();
 		const baseUrl = `http://127.0.0.1:${String(port)}`;
 
@@ -100,10 +102,12 @@ describe('Cluster mode E2E (2 workers + Mock Hub)', () => {
 			ANALYTICS_MODE: 'true',
 			MCP_WORKER_HEADER: 'true',
 			METRICS_PAGE_PASSWORD: 'e2epass',
+			LOGGING_BUCKET_ID: '',
 			LOGGING_DATASET_ID: 'hf-internal/mcp-cluster-e2e',
 			LOGGING_HF_TOKEN: 'hf_e2e_logging_token',
 			LOGGING_HUB_URL: mockHub.baseUrl,
 			LOGGING_FLUSH_INTERVAL: '60000',
+			LOGGING_BATCH_SIZE: '1',
 			HF_WHOAMI_URL: mockHub.whoamiUrl,
 			ALLOW_LOOPBACK_HUB_URL: 'true',
 			SHUTDOWN_GRACE_MS: '15000',
@@ -281,6 +285,15 @@ describe('Cluster mode E2E (2 workers + Mock Hub)', () => {
 		expect(rInvalid.status).toBe(401);
 		expectedMcpRequests++;
 
+		// In non-strict mode a throttled whoami still allows the MCP request through.
+		const throttled = await fetch(`${baseUrl}/mcp?gradio=none`, {
+			method: 'POST',
+			headers: modernHeaders('tools/list', 'hf_throttled'),
+			body: modernBody(106, 'tools/list'),
+		});
+		expect(throttled.status).toBe(200);
+		expectedMcpRequests++;
+
 		const rPtc = await fetch(`${baseUrl}/mcp?bouquet=ptc`, {
 			method: 'POST',
 			headers: modernHeaders('tools/list'),
@@ -305,6 +318,8 @@ describe('Cluster mode E2E (2 workers + Mock Hub)', () => {
 				const bothWorkersServed = workers.length === 2 && workers.every((w) => w.totalRequests > 0);
 				if (
 					bothWorkersServed &&
+					m.rateLimits.logHubApi.http429 > 0 &&
+					m.rateLimits.mcp.responses >= expectedMcpRequests &&
 					m.requests.total >= expectedMcpRequests &&
 					(m.connections.uniqueUsers ?? 0) === 2 &&
 					(m.sessionLifecycle?.deleted ?? 0) >= 1
@@ -317,6 +332,10 @@ describe('Cluster mode E2E (2 workers + Mock Hub)', () => {
 			400
 		);
 
+		expect(metricsAfterTraffic.rateLimits.mcp).toMatchObject({ responses: expectedMcpRequests, http429: 0 });
+		expect(metricsAfterTraffic.rateLimits.whoami.http429).toBe(1);
+		expect(metricsAfterTraffic.rateLimits.logHubApi.http429).toBe(1);
+		expect(metricsAfterTraffic.rateLimits.hubApi.http429).toBe(0);
 		expect(metricsAfterTraffic.requests.total).toBe(expectedMcpRequests);
 		expect(metricsAfterTraffic.connections.uniqueUsers).toBe(2);
 		expect(metricsAfterTraffic.connections.unauthorized).toBeGreaterThanOrEqual(1);
@@ -484,6 +503,7 @@ describe('Cluster mode E2E (2 workers + Mock Hub)', () => {
 		delete baseEnv.VITEST;
 		delete baseEnv.VITEST_POOL_ID;
 		delete baseEnv.VITEST_WORKER_ID;
+		delete baseEnv.LOGGING_BUCKET_ID;
 		delete baseEnv.LOGGING_DATASET_ID;
 		delete baseEnv.LOGGING_HF_TOKEN;
 		delete baseEnv.USER_CONFIG_API;
@@ -565,6 +585,7 @@ describe('Cluster mode E2E (2 workers + Mock Hub)', () => {
 		delete env.VITEST;
 		delete env.VITEST_POOL_ID;
 		delete env.VITEST_WORKER_ID;
+		delete env.LOGGING_BUCKET_ID;
 		delete env.LOGGING_DATASET_ID;
 		delete env.LOGGING_HF_TOKEN;
 		delete env.USER_CONFIG_API;
@@ -647,6 +668,7 @@ describe('Cluster mode E2E (2 workers + Mock Hub)', () => {
 		delete env.VITEST;
 		delete env.VITEST_POOL_ID;
 		delete env.VITEST_WORKER_ID;
+		delete env.LOGGING_BUCKET_ID;
 		delete env.LOGGING_DATASET_ID;
 		delete env.LOGGING_HF_TOKEN;
 		delete env.USER_CONFIG_API;
@@ -775,6 +797,7 @@ shared_proxy,http://127.0.0.1:${String(upstreamPort)}/mcp,JSON,true,false
 		delete env.VITEST;
 		delete env.VITEST_POOL_ID;
 		delete env.VITEST_WORKER_ID;
+		delete env.LOGGING_BUCKET_ID;
 		delete env.LOGGING_DATASET_ID;
 		delete env.LOGGING_HF_TOKEN;
 		delete env.USER_CONFIG_API;
@@ -914,6 +937,7 @@ broken_proxy,http://127.0.0.1:${String(brokenPort)}/mcp,JSON,true,false
 		delete env.VITEST;
 		delete env.VITEST_POOL_ID;
 		delete env.VITEST_WORKER_ID;
+		delete env.LOGGING_BUCKET_ID;
 		delete env.LOGGING_DATASET_ID;
 		delete env.LOGGING_HF_TOKEN;
 		delete env.LOGGING_HUB_URL;

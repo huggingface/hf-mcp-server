@@ -4,7 +4,7 @@ import { createServer, type Server } from 'node:http';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { WebServer } from '../../src/server/web-server.js';
 import type { BaseTransport, SessionMetadata } from '../../src/server/transport/base-transport.js';
-import { MetricsCounter } from '../../src/shared/transport-metrics.js';
+import { MetricsCounter, type RateLimitMetrics } from '../../src/shared/transport-metrics.js';
 import { SERVER_CARD_PATH } from '../../src/server/server-card.js';
 import { createMetricsPageAuth, METRICS_PAGE_AUTH_COOKIE_NAME } from '../../src/server/utils/metrics-page-auth.js';
 import { recordHfFsLiveMetrics, resetHfFsLiveMetricsForTests } from '../../src/server/utils/hf-fs-live-metrics.js';
@@ -76,6 +76,36 @@ describe('WebServer', () => {
 
 		await expect(webServer.start(address.port)).rejects.toMatchObject({ code: 'EADDRINUSE' });
 		await expect(webServer.start(0)).resolves.toBeUndefined();
+	});
+
+	it('reports completed MCP responses separately from upstream HTTP attempts', async () => {
+		const server = new WebServer();
+		webServers.push(server);
+		server.setTransport({
+			getMetrics: () => new MetricsCounter().getMetrics(),
+			getSessions: () => [],
+		} as unknown as BaseTransport);
+		server.setupApiRoutes();
+		server.getApp().post('/mcp', (_req, res) => res.sendStatus(429));
+		server.getApp().get('/mcp/other', (_req, res) => res.sendStatus(503));
+		await server.start(0);
+		const url = `http://localhost:${webServerPort(server)}`;
+		const snapshot = async () => {
+			const response = await fetch(`${url}/api/transport-metrics`);
+			return ((await response.json()) as { rateLimits: RateLimitMetrics }).rateLimits;
+		};
+		const before = await snapshot();
+		expect((await fetch(`${url}/mcp?name=private`, { method: 'POST' })).status).toBe(429);
+		expect((await fetch(`${url}/mcp/other`)).status).toBe(503);
+		const after = await snapshot();
+		expect(after.mcp).toEqual({
+			responses: before.mcp.responses + 2,
+			http429: before.mcp.http429 + 1,
+			http503: before.mcp.http503 + 1,
+			last429At: expect.any(String),
+		});
+		expect(after.logHubApi).toEqual(before.logHubApi);
+		expect(JSON.stringify(after)).not.toContain('private');
 	});
 
 	it('omits analytics session details from stateless transport metrics', async () => {

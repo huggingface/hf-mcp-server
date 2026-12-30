@@ -229,6 +229,20 @@ export function createGradioMcpPolicy(): UrlPolicy {
 	};
 }
 
+/** Only Space origins may receive HF credentials, even if the endpoint came from Hub metadata. */
+export function createHfSpaceMcpPolicy(): UrlPolicy {
+	return {
+		...createGradioMcpPolicy(),
+		allowedProtocols: new Set(['https:']),
+		requireDefaultPort: true,
+		customValidator: (url) => {
+			if (!/^[a-z0-9](?:[a-z0-9-]*[a-z0-9])?\.hf\.space$/.test(url.hostname)) {
+				throw new Error('Expected a Gradio endpoint on *.hf.space');
+			}
+		},
+	};
+}
+
 export function isLocalhostHostname(hostname: string): boolean {
 	return LOCALHOST_HOSTS.has(normalizeHostname(hostname));
 }
@@ -292,7 +306,11 @@ export function createGradioMcpHostPolicy(
 }
 
 export function createGradioSchemaHostPolicy(hostname: string): UrlPolicy {
-	return createHostPrefixPolicy(hostname, '/gradio_api/mcp/schema');
+	return {
+		...createHfSpaceMcpPolicy(),
+		allowedHosts: new Set([hostname.toLowerCase()]),
+		pathRules: { requiredPrefix: '/gradio_api/mcp/schema' },
+	};
 }
 
 export function createHttpOrHttpsPolicy(): UrlPolicy {

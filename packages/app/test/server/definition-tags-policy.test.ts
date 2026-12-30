@@ -30,8 +30,6 @@ describe('definition tags eligibility', () => {
 		['authenticated, bouquet=all (settings Gradio)', { ...token, 'x-mcp-bouquet': 'all' }],
 		['authenticated, unknown bouquet (falls back to settings)', { ...token, 'x-mcp-bouquet': 'nope' }],
 		['prototype key is not a bouquet', { ...token, 'x-mcp-bouquet': 'constructor' }],
-		['explicit gradio spaces (anonymous)', { 'x-mcp-gradio': 'a/b' }],
-		['explicit gradio spaces (bouquet)', { 'x-mcp-bouquet': 'search', 'x-mcp-gradio': 'a/b' }],
 	] as const)('ineligible: %s', (_name, headers) => {
 		expect(definitionTagsPolicy({ ...headers }, env)).toBeUndefined();
 	});

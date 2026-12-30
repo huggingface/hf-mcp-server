@@ -7,7 +7,7 @@ export const MCP_URL_OPTIONS = [
 		title: 'Choose a tool preset',
 		query: 'bouquet=files',
 		description: 'Narrow the default scope-based tools to a focused preset.',
-		note: 'Presets other than “all” also leave out saved Gradio Spaces unless you supply gradio.',
+		note: 'Presets other than “all” also leave out saved Gradio Spaces.',
 	},
 	{
 		title: 'Combine tool presets',
@@ -16,10 +16,10 @@ export const MCP_URL_OPTIONS = [
 		note: 'Separate presets with commas. Use mix without bouquet; bouquet takes precedence.',
 	},
 	{
-		title: 'Connect a Gradio Space',
-		query: 'gradio=victor/websearch',
-		description: 'Add tools from an MCP-enabled Space using its owner/space-name.',
-		note: 'Separate multiple Spaces with commas. Use gradio=none to leave out all connected Gradio Spaces.',
+		title: 'Skip saved Gradio Spaces',
+		query: 'gradio=none',
+		description: 'Leave out saved Spaces and disable invocation through dynamic_space.',
+		note: 'Manage connected Spaces in your MCP settings, not in the URL.',
 	},
 	{
 		title: 'Keep image results out',

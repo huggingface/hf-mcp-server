@@ -1,4 +1,5 @@
 import pino, { type Logger, type LoggerOptions } from 'pino';
+import { getLoggingTarget } from './logging-target.js';
 import { registerTransportLogger } from './transport-loggers.js';
 import { fileURLToPath } from 'url';
 import { dirname, join } from 'path';
@@ -54,10 +55,10 @@ export interface McpEventLogEntry {
 export type McpEventLogger = (methodName: EventMetricMethod, options: McpEventLoggerOptions) => void;
 
 const EVENT_LOGS_ENABLED = (process.env.LOG_MCP_EVENTS ?? 'true').toLowerCase() === 'true';
-const DATASET_CONFIGURED = !!process.env.LOGGING_DATASET_ID;
+const loggingTarget = getLoggingTarget();
 const IS_TEST_ENV = process.env.NODE_ENV === 'test' || process.env.VITEST === 'true';
 const HF_TOKEN_CONFIGURED = Boolean(process.env.LOGGING_HF_TOKEN || process.env.DEFAULT_HF_TOKEN);
-const EVENT_DATASET_ACTIVE = !IS_TEST_ENV && EVENT_LOGS_ENABLED && DATASET_CONFIGURED && HF_TOKEN_CONFIGURED;
+const EVENT_LOGGING_ACTIVE = !IS_TEST_ENV && EVENT_LOGS_ENABLED && !!loggingTarget && HF_TOKEN_CONFIGURED;
 const __filename = fileURLToPath(import.meta.url);
 const __dirname = dirname(__filename);
 
@@ -65,7 +66,7 @@ function createMcpEventLogger(): Logger | null {
 	if (IS_TEST_ENV || isClusterWorker) {
 		return null;
 	}
-	if (!EVENT_LOGS_ENABLED || !DATASET_CONFIGURED) {
+	if (!EVENT_LOGS_ENABLED || !loggingTarget) {
 		return null;
 	}
 
@@ -147,7 +148,7 @@ export function buildMcpEventLogEntry(methodName: EventMetricMethod, options: Mc
 }
 
 export function logMcpEvent(methodName: EventMetricMethod, options: McpEventLoggerOptions): void {
-	if (!mcpEventLogger && !(isClusterWorker && EVENT_DATASET_ACTIVE)) {
+	if (!mcpEventLogger && !(isClusterWorker && EVENT_LOGGING_ACTIVE)) {
 		return;
 	}
 	emitMcpEventLog(buildMcpEventLogEntry(methodName, options));

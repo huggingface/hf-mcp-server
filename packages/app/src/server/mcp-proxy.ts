@@ -6,7 +6,7 @@ import type { AppSettings } from '../shared/settings.js';
 import { logger } from './utils/logger.js';
 import { convertJsonSchemaToZod, registerRemoteTools } from './gradio-endpoint-connector.js';
 import { extractAuthBouquetAndMix } from './utils/auth-utils.js';
-import { explicitGradioSpaces, isGradioDisabled } from './utils/gradio-utils.js';
+import { isValidGradioSpaceId } from './utils/gradio-utils.js';
 import type { AuthCapabilities } from '@llmindset/hf-mcp';
 import { getGradioSpaces } from './utils/gradio-discovery.js';
 import { logToolQuery, type QueryLoggerOptions } from './utils/query-logger.js';
@@ -255,46 +255,31 @@ export const createProxyServerFactory = (
 		const stripImageContent = noImageFromHeader || behaviorFlags?.stripGradioImages === true;
 
 		// Skip Gradio endpoints if explicitly disabled
-		if (isGradioDisabled(gradio)) {
+		if (gradio === 'none') {
 			logger.debug('Gradio endpoints explicitly disabled via gradio="none"');
 			return result;
 		}
 
-		// Skip Gradio endpoints from settings if bouquet is specified (not "all") and no explicit gradio param
-		// This allows: bouquet=search&gradio=foo/bar
-		if (bouquet && bouquet !== 'all' && !gradio) {
-			logger.debug(
-				{ bouquet },
-				'Bouquet specified (not "all") and no explicit gradio param, skipping Gradio endpoints from settings'
-			);
-			return result;
-		}
+		// Named bouquets never include saved Spaces.
+		if (bouquet && bouquet !== 'all') return result;
 
 		// Fetch saved Space tools only for authenticated callers (never fall back to DEFAULT_HF_TOKEN on anonymous HTTP)
 		let settingsSpaceTools = userSettings?.spaceTools;
-		if (!settingsSpaceTools && hfToken && (!bouquet || bouquet === 'all')) {
+		if (!settingsSpaceTools && hfToken) {
 			const remoteSettings = await sharedApiClient.getSettings(hfToken);
 			settingsSpaceTools = remoteSettings.spaceTools;
 			logger.debug({ savedSpaceCount: settingsSpaceTools?.length ?? 0 }, 'Fetched saved Space tools for proxy');
 		}
 
-		// Collect all space names from explicit ?gradio= param and saved settings
-		const gradioSpaceNames = explicitGradioSpaces(headers);
-		const settingsSpaceNames = settingsSpaceTools?.map((s) => s.name) ?? [];
-		const allSpaceNames = [...new Set([...gradioSpaceNames, ...settingsSpaceNames])];
-
-		logger.debug(
-			{
-				gradioCount: gradioSpaceNames.length,
-				settingsCount: settingsSpaceNames.length,
-				totalUnique: allSpaceNames.length,
-				gradioParam: gradio,
-			},
-			'Collected Gradio space names'
-		);
-
+		const savedNames = settingsSpaceTools?.map((s) => s.name) ?? [];
+		const validNames = savedNames.filter(isValidGradioSpaceId);
+		const rejectedCount = savedNames.length - validNames.length;
+		if (rejectedCount > 0) {
+			logger.warn({ rejectedCount }, 'Skipping invalid saved Gradio Space IDs');
+		}
+		const allSpaceNames = [...new Set(validNames)];
 		if (allSpaceNames.length === 0) {
-			logger.debug('No Gradio spaces configured, using local tools only');
+			logger.debug('No valid Gradio spaces configured, using local tools only');
 			return result;
 		}
 

@@ -372,6 +372,7 @@ async function runScenario(mockHub, workers) {
 		ANALYTICS_MODE: 'true',
 		MCP_WORKER_HEADER: 'true',
 		METRICS_PAGE_PASSWORD: 'loadpass',
+		LOGGING_BUCKET_ID: '',
 		LOGGING_DATASET_ID: 'hf-internal/mcp-cluster-load',
 		LOGGING_HF_TOKEN: 'hf_load_logging_token',
 		LOGGING_HUB_URL: mockHub.baseUrl,

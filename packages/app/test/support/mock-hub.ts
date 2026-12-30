@@ -4,6 +4,7 @@ import type { HfWhoamiResponse } from '@llmindset/hf-mcp';
 
 export interface MockHubOptions {
 	failUploadsCount?: number;
+	failUploadStatus?: 429 | 500;
 	whoamiOutage?: boolean;
 }
 
@@ -188,6 +189,10 @@ export async function startMockHub(options: MockHubOptions = {}): Promise<MockHu
 					}
 
 					const token = extractBearerToken(req);
+					if (token === 'hf_throttled') {
+						sendJson(res, 429, { error: 'Too Many Requests' });
+						return;
+					}
 					if (!token || token.startsWith('hf_invalid') || token.startsWith('invalid') || !token.startsWith('hf_')) {
 						sendJson(res, 401, { error: 'Invalid credentials in Authorization header' });
 						return;
@@ -218,7 +223,7 @@ export async function startMockHub(options: MockHubOptions = {}): Promise<MockHu
 
 						if (failUploadsCount > 0) {
 							failUploadsCount -= 1;
-							sendJson(res, 500, { error: 'Simulated Hub upload failure' });
+							sendJson(res, options.failUploadStatus ?? 500, { error: 'Simulated Hub upload failure' });
 							return;
 						}
 

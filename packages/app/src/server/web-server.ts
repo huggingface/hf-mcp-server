@@ -29,6 +29,7 @@ import { getPtcMetrics } from './ptc/index.js';
 import { getDynamicSpaceLiveMetrics } from './utils/dynamic-space-live-metrics.js';
 import { runtimeMetrics } from './utils/runtime-metrics.js';
 import { CORS_ALLOWED_ORIGINS, CORS_EXPOSED_HEADERS } from '../shared/constants.js';
+import { getRateLimitMetrics, observeUpstreamResponses, recordHttpResponse } from './utils/rate-limit-metrics.js';
 import { apiMetrics } from './utils/api-metrics.js';
 import { gradioMetrics } from './utils/gradio-metrics.js';
 import { formatCacheMetricsForAPI } from './utils/gradio-cache.js';
@@ -78,6 +79,10 @@ export class WebServer {
 	private setupMiddleware(): void {
 		this.app.disable('x-powered-by');
 		this.app.set('trust proxy', true);
+		this.app.use('/mcp', (_req, res, next) => {
+			res.once('finish', () => recordHttpResponse('mcp', res.statusCode));
+			next();
+		});
 		// Inbound body size limit to prevent abuse
 		this.app.use(express.json({ limit: '1mb' }));
 
@@ -281,6 +286,7 @@ export class WebServer {
 					return;
 				}
 
+				server.once('close', observeUpstreamResponses());
 				this.transportInfo.port = port;
 				resolve();
 			});
@@ -667,6 +673,7 @@ export class WebServer {
 				formattedMetrics.hfFsMetrics = getHfFsLiveMetrics();
 				formattedMetrics.dynamicSpaceMetrics = getDynamicSpaceLiveMetrics();
 				formattedMetrics.runtimeMetrics = runtimeMetrics.snapshot();
+				formattedMetrics.rateLimits = getRateLimitMetrics();
 
 				// Add API metrics if in external API mode
 				if (this.transportInfo.externalApiMode) {

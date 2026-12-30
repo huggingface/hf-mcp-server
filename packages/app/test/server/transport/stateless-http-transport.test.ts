@@ -15,6 +15,7 @@ import { NodeStreamableHTTPServerTransport } from '@modelcontextprotocol/node';
 import { Client, StreamableHTTPClientTransport } from '@modelcontextprotocol/client';
 import { formatMetricsForAPI } from '../../../src/shared/transport-metrics.js';
 import express from 'express';
+import { logger } from '../../../src/server/utils/logger.js';
 import { createProgressRelay } from '../../../src/server/utils/progress-relay.js';
 import { z } from 'zod';
 import { registerEvents } from '../../../src/server/events/events.js';
@@ -943,6 +944,49 @@ describe('StatelessHttpTransport', () => {
 	});
 
 	describe('production request path', () => {
+		it.each(['2025-11-25', '2026-07-28'])('rejects Gradio Space selection before server creation (%s)', async (version) => {
+			const app = express();
+			app.use(express.json());
+			const factory = vi.fn<ServerFactory>();
+			const warn = vi.spyOn(logger, 'warn').mockImplementation(() => {});
+			transport = new StatelessHttpTransport(factory, app);
+			await transport.initialize();
+			const http = app.listen(0);
+			try {
+				await new Promise<void>((resolve) => http.once('listening', resolve));
+				const address = http.address();
+				if (!address || typeof address === 'string') throw new Error('Missing port');
+				for (const useHeader of [false, true]) {
+					const query = useHeader ? '' : '?gradio=owner%2Fspace';
+					const response = await fetch(`http://127.0.0.1:${address.port}/mcp${query}`, {
+						method: 'POST',
+						headers: {
+							'content-type': 'application/json',
+							accept: 'application/json, text/event-stream',
+							'mcp-protocol-version': version,
+							...(useHeader ? { 'x-mcp-gradio': 'owner/space' } : {}),
+						},
+						body: JSON.stringify({ jsonrpc: '2.0', id: 1, method: 'tools/list', params: {} }),
+					});
+					expect(response.status).toBe(400);
+					expect(await response.json()).toMatchObject({
+						id: 1,
+						error: { code: -32600, message: expect.stringContaining('only support "none"') },
+					});
+				}
+				expect(factory).not.toHaveBeenCalled();
+				expect(transport.getMetrics().errors).toMatchObject({ expected: 2, unexpected: 0 });
+				expect(warn.mock.calls).toEqual([
+					[{ reason: 'unsupported_gradio_option', source: 'query' }, 'Rejected unsupported Gradio option'],
+					[{ reason: 'unsupported_gradio_option', source: 'header' }, 'Rejected unsupported Gradio option'],
+				]);
+			} finally {
+				warn.mockRestore();
+				await transport.cleanup();
+				await new Promise<void>((resolve) => http.close(() => resolve()));
+			}
+		});
+
 		it('logs a modern skills/list probe exactly once without retaining its response', async () => {
 			const app = express();
 			app.use(express.json());

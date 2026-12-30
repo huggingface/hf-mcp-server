@@ -3,7 +3,8 @@
 The PTC bouquet serves a toolset designed for programmatic tool calling clients (Codex, fast-agent
 PTC, code mode): one typed function per Hub operation, strict input/output schemas, and results that
 compose in code. It is served by the same MCP server as the legacy bouquets but is fully separate at
-the MCP surface: selecting it registers only PTC tools, bypasses user API settings (without fetching them), ignores\n`gradio`, uses its own
+the MCP surface: selecting it registers only PTC tools, bypasses user API settings (without fetching them), ignores
+`gradio=none`, uses its own
 instructions, and is tracked on its own **PTC** tab in the management page.
 
 - Source: `packages/mcp/src/ptc/` (toolset; see its README for conventions) and

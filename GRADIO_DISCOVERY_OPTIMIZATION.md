@@ -316,16 +316,10 @@ Response includes:
 - Type-safe return values
 - Backward compatible with existing code
 
-## Backward Compatibility
+## Space selection
 
-All existing functions continue to work:
-
-- `parseGradioSpaceIds()` - Unchanged
-- `fetchGradioSubdomains()` - Now uses cache internally
-- `parseAndFetchGradioEndpoints()` - Now uses cache internally
-- `isSpacePrivate()` - Now uses cache first
-
-The old functions automatically benefit from the new caching without any code changes required.
+The proxy discovers Spaces from saved MCP settings. The `gradio` query parameter and `x-mcp-gradio`
+header only support `none` to skip discovery. Other values return HTTP 400 before discovery.
 
 ## Testing
 
