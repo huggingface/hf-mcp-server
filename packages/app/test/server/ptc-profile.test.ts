@@ -202,7 +202,7 @@ describe('PTC bouquet registration', () => {
 				const expectedTools = ptcToolsForCapabilities(resolveAuthCapabilities(token, session?.authenticatedUser));
 				const headers: Record<string, string> = {
 					'x-mcp-bouquet': bouquet,
-					'x-mcp-gradio': 'owner/space',
+					'x-mcp-gradio': 'none',
 					...(authorization ? { authorization } : {}),
 				};
 				await withProfile(
@@ -479,7 +479,7 @@ describe('PTC bouquet registration', () => {
 	});
 
 	it('tags anonymous PTC discovery only (token permission changes the list) and separates memo keys', () => {
-		const headers = { 'x-mcp-bouquet': 'ptc', 'x-mcp-gradio': 'owner/space' };
+		const headers = { 'x-mcp-bouquet': 'ptc', 'x-mcp-gradio': 'none' };
 		expect(definitionTagsPolicy(headers, {})).toBeDefined();
 		expect(definitionTagsPolicy({ ...headers, 'x-mcp-bouquet': 'codemode' }, {})).toBeDefined();
 		expect(definitionTagsPolicy({ ...headers, 'x-mcp-bouquet': 'openaiptc' }, {})).toBeDefined();

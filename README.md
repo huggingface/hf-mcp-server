@@ -96,6 +96,8 @@ If you prefer to use configure manually or specify an Authorization Token, use t
 
 Once installed, built-in tools are automatically enabled based on your token's permissions and scopes (anonymous callers receive read-only discovery tools; authenticated tokens receive write, repo creation, and Jobs/Sandbox tools according to their granted scopes). Note that the combined legacy `hf_jobs` tool requires jobs write capability, whereas the PTC profile (`?bouquet=ptc`) exposes read-only job listing/inspection tools (`hf_jobs_list`, `hf_job_get`, `hf_job_logs`) to read-only tokens. Navigate to https://huggingface.co/settings/mcp to manage your MCP setup.
 
+Use `?gradio=none` or the `x-mcp-gradio: none` header to skip saved Gradio Spaces and disable `dynamic_space` invocation. Other values return HTTP 400. To connect a Space, use [MCP settings](https://huggingface.co/settings/mcp) instead of the URL or header. Without this option, saved Spaces and `dynamic_space` work as before.
+
 > [!TIP]
 > Add ?no_image_content=true to the URL to remove ImageContent blocks from Gradio Servers.
 
@@ -138,7 +140,7 @@ typed functions (discovery, repository files, dataset rows, papers, collections,
 Spaces, repository writes, Jobs and sandboxes) with structured results linked by `hf://` URIs.
 Every tool the request's token can use is listed (anonymous: public reads; read token: plus
 account/job reads; write token: everything) and clients search them. The profile has its own
-one-line instructions; user API settings are bypassed and `gradio` is ignored. Mixing is rejected (including
+one-line instructions; user API settings are bypassed and `gradio=none` has no effect on this profile. Mixing is rejected (including
 `mix=ptc`, `mix=codemode`, or `mix=openaiptc` on other bouquets), and no legacy tool is registered. Usage is
 shown (including per-bouquet breakdown) on the **PTC** tab of the management page (`/api/ptc-metrics`). See [PTC bouquet](docs/ptc.md).
 

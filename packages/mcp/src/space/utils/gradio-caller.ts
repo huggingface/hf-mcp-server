@@ -9,7 +9,7 @@ import type {
 import { SpaceHttpError } from './space-http.js';
 import { logger } from '../../logger.js';
 import { fetchWithProfile, NETWORK_FETCH_PROFILES } from '../../network/fetch-profile.js';
-import { createGradioMcpPolicy, parseAndValidateUrl } from '../../network/url-policy.js';
+import { createGradioMcpPolicy, createHfSpaceMcpPolicy, parseAndValidateUrl } from '../../network/url-policy.js';
 
 class GradioClient extends Client {
 	override async connect(transport: Transport, _options?: RequestOptions): Promise<void> {
@@ -111,7 +111,7 @@ export async function callGradioToolWithHeaders(
 	hfToken: string | undefined,
 	options: GradioCallOptions = {}
 ): Promise<GradioCallResult> {
-	const validatedMcpUrl = parseAndValidateUrl(mcpUrl, createGradioMcpPolicy());
+	const validatedMcpUrl = parseAndValidateUrl(mcpUrl, hfToken ? createHfSpaceMcpPolicy() : createGradioMcpPolicy());
 	const protocol = validatedMcpUrl.protocol === 'http:' ? 'http:' : 'https:';
 	const mcpRequestProfile = NETWORK_FETCH_PROFILES.gradioMcpHost(validatedMcpUrl.hostname, protocol);
 

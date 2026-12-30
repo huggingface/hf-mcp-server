@@ -10,7 +10,7 @@ describe('welcome page URL reference', () => {
 		const expectedHeaders = [
 			{ 'x-mcp-bouquet': 'files' },
 			{ 'x-mcp-mix': 'jobs,sandbox' },
-			{ 'x-mcp-gradio': 'victor/websearch' },
+			{ 'x-mcp-gradio': 'none' },
 			{ 'x-mcp-no-image-content': 'true' },
 		];
 

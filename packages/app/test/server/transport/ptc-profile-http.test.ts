@@ -96,7 +96,7 @@ async function withHttp(
 	try {
 		await client.connect(
 			new StreamableHTTPClientTransport(
-				new URL(`http://127.0.0.1:${address.port}/mcp?bouquet=${bouquet}&gradio=owner/space${extraQuery}`),
+				new URL(`http://127.0.0.1:${address.port}/mcp?bouquet=${bouquet}&gradio=none${extraQuery}`),
 				{ requestInit: authenticated ? { headers: { authorization: 'Bearer hf_request_token' } } : undefined }
 			)
 		);

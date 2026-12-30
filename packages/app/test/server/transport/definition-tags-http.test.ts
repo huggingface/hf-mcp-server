@@ -1,4 +1,4 @@
-import { describe, it, expect, vi } from 'vitest';
+import { describe, it, expect, onTestFinished, vi } from 'vitest';
 import express from 'express';
 import { McpServer } from '@modelcontextprotocol/server';
 import { Client, StreamableHTTPClientTransport } from '@modelcontextprotocol/client';
@@ -170,9 +170,11 @@ describe('HTTP definition tags context', () => {
 		});
 	});
 
-	it.each(ERAS)('ineligible (explicit gradio): no tags, hints ignored, shortcuts kept (%s)', async (version) => {
+	it.each(ERAS)('tags disabled: hints ignored, shortcuts kept (%s)', async (version) => {
+		vi.stubEnv('DEFINITION_TAGS', 'off');
+		onTestFinished(() => vi.unstubAllEnvs());
 		const { factory, callback } = createFixtureFactory();
-		await withClient(factory, 'bouquet=search&gradio=owner/space', version, async (client) => {
+		await withClient(factory, 'bouquet=search&gradio=none', version, async (client) => {
 			const listing = await client.listTools();
 			expect(listing[TAG]).toBeUndefined();
 			expect(factory.mock.calls.at(-1)?.[3]?.definitionTags).toBeUndefined();

@@ -52,6 +52,17 @@ describe('url-policy', () => {
 	});
 
 	describe('Gradio MCP policy', () => {
+		it('requires a Space origin even when the schema host matches the supplied hostname', () => {
+			const policy = createGradioSchemaHostPolicy('example.org');
+			expect(() => parseAndValidateUrl('https://example.org/gradio_api/mcp/schema', policy)).toThrow('*.hf.space');
+		});
+
+		it('pins schema requests to the selected Space and default HTTPS port', () => {
+			const policy = createGradioSchemaHostPolicy('demo.hf.space');
+			expect(() => parseAndValidateUrl('https://other.hf.space/gradio_api/mcp/schema', policy)).toThrow();
+			expect(() => parseAndValidateUrl('https://demo.hf.space:8443/gradio_api/mcp/schema', policy)).toThrow();
+		});
+
 		it('accepts mcp endpoint URLs over https', () => {
 			expect(() =>
 				parseAndValidateUrl('https://demo-space.hf.space/gradio_api/mcp/', createGradioMcpPolicy())

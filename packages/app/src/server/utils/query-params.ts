@@ -1,4 +1,5 @@
 import type { Request } from 'express';
+import { parseGradioOption } from './gradio-utils.js';
 
 /**
  * Extracts supported query parameters from the request and sets corresponding headers
@@ -8,7 +9,9 @@ import type { Request } from 'express';
 export function extractQueryParamsToHeaders(req: Request, headers: Record<string, string>): void {
 	const bouquet = req.query.bouquet as string | undefined;
 	const mix = Array.isArray(req.query.mix) ? req.query.mix.join(',') : (req.query.mix as string | undefined);
-	const gradio = req.query.gradio as string | undefined;
+	// Validate both inputs, even when the other one is already set to "none".
+	const gradio = parseGradioOption(req.query.gradio, 'query');
+	const gradioHeader = parseGradioOption(headers['x-mcp-gradio'], 'header');
 	const streamable = req.query.streamable as string | undefined;
 	const anonymous = req.query.anon !== undefined;
 	const forceauth = req.query.forceauth as string | undefined;
@@ -24,8 +27,8 @@ export function extractQueryParamsToHeaders(req: Request, headers: Record<string
 	if (mix) {
 		headers['x-mcp-mix'] = mix;
 	}
-	if (gradio) {
-		headers['x-mcp-gradio'] = gradio;
+	if (gradio || gradioHeader) {
+		headers['x-mcp-gradio'] = 'none';
 	}
 	if (streamable) {
 		headers['x-mcp-streamable'] = streamable;
@@ -42,7 +45,7 @@ export function extractQueryParamsToHeaders(req: Request, headers: Record<string
 		if (normalized === 'true' || normalized === '1' || normalized === 'yes' || normalized === '') {
 			headers['x-mcp-no-image-content'] = 'true';
 		}
-}
+	}
 
 	// Check if forceauth, login, or auth appears in the URL (with or without values)
 	if (!anonymous && (forceauth || login !== undefined || auth !== undefined)) {

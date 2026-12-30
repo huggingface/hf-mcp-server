@@ -81,7 +81,6 @@ function ttlMs(raw: string | undefined): number {
  *    defaults whose Gradio space metadata and schema are cached); and
  *  - a named bouquet other than `all`, with or without a token (bouquets take
  *    precedence over settings and skip settings-derived Gradio spaces).
- * An explicit gradio selection (other than `none`) always needs Space discovery.
  *
  * Everything else returns undefined: no tags, no checks (hints are ignored),
  * and the existing per-request shortcuts stay in place.
@@ -92,8 +91,7 @@ export function definitionTagsPolicy(
 ): DefinitionTagsPolicy | undefined {
 	if (!headers || !definitionTagsEnabled(env)) return undefined;
 
-	const { hfToken, bouquet, gradio } = extractAuthBouquetAndMix(headers);
-	if (!isPtcProfile(headers) && gradio && gradio !== 'none') return undefined;
+	const { hfToken, bouquet } = extractAuthBouquetAndMix(headers);
 
 	// PTC lists tools by token permission (read vs write), which the memo key does not
 	// capture, so only anonymous PTC requests are eligible.

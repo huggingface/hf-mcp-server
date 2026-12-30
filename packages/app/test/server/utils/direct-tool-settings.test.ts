@@ -63,14 +63,9 @@ describe('getDirectToolCallSettings', () => {
 		});
 	});
 
-	it('retains Gradio resolution for generated aliases so saved and explicit ?gradio= Spaces resolve', () => {
+	it('retains Gradio resolution for generated aliases from saved Spaces', () => {
 		expect(getDirectToolCallSettings(call('gr1_predict'), {}, proxyTools)).toBeUndefined();
-		expect(
-			getDirectToolCallSettings(call('gr1_predict'), { 'x-mcp-gradio': 'owner/space' }, proxyTools)
-		).toBeUndefined();
-		expect(
-			getDirectToolCallSettings(call('grp2_private'), { 'x-mcp-gradio': 'owner/private-space' }, proxyTools)
-		).toBeUndefined();
+		expect(getDirectToolCallSettings(call('grp2_private'), {}, proxyTools)).toBeUndefined();
 	});
 
 	it('preserves mix=no_gradio_images behavior flag on direct dynamic_space invokes and rejects deprecated hub_repo_search', () => {
@@ -132,13 +127,13 @@ describe('getDirectToolCallSettings', () => {
 			authorization: 'Bearer token',
 			'x-mcp-bouquet': 'search',
 			'x-mcp-mix': 'jobs',
-			'x-mcp-gradio': 'owner/space',
+			'x-mcp-gradio': 'none',
 			'x-mcp-no-image-content': 'true',
 		};
 
 		expect(withoutDiscoverySelectionHeaders(headers)).toEqual({
 			authorization: 'Bearer token',
-			'x-mcp-gradio': 'owner/space',
+			'x-mcp-gradio': 'none',
 			'x-mcp-no-image-content': 'true',
 		});
 		expect(headers).toHaveProperty('x-mcp-bouquet', 'search');

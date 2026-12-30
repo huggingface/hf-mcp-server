@@ -298,6 +298,25 @@ describe('parseSchemaResponse', () => {
 });
 
 describe('registerRemoteTools', () => {
+	it('rejects a non-Space endpoint before registering tools or app resources', async () => {
+		const server = new McpServer({ name: 'gradio-app-test', version: '1.0.0' });
+		const connection: EndpointConnection = {
+			endpointId: 'gradio_owner-space',
+			originalIndex: 0,
+			client: null,
+			mcpUrl: 'https://example.org/gradio_api/mcp/',
+			tools: [
+				{
+					name: 'predict',
+					inputSchema: { type: 'object' },
+					_meta: { ui: { resourceUri: 'ui://upstream/app.html' } },
+				},
+			],
+		};
+		expect(() => registerRemoteTools(server, connection, 'hf_test')).toThrow('*.hf.space');
+		await server.close();
+	});
+
 	it('proxies advertised MCP Apps', async () => {
 		const server = new McpServer({ name: 'gradio-app-test', version: '1.0.0' });
 		const connection: EndpointConnection = {

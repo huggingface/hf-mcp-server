@@ -1,8 +1,8 @@
 /**
  * Utility functions for handling Gradio endpoint detection and configuration
  */
-import { GRADIO_PREFIX, GRADIO_PRIVATE_PREFIX } from '../../shared/constants.js';
 import { logger } from './logger.js';
+import { GRADIO_PREFIX, GRADIO_PRIVATE_PREFIX } from '../../shared/constants.js';
 
 /**
  * Determines if a tool name represents a Gradio endpoint
@@ -80,78 +80,19 @@ export function createGradioToolName(
 	return `${prefix}${indexStr}_${sanitizedName}`;
 }
 
-/**
- * Parsed Gradio space ID before subdomain resolution
- */
-interface ParsedGradioSpace {
-	name: string; // e.g., "microsoft/Florence-2-large"
+// Explicit Space selection is unsupported. Never fall back to a different saved Space for an old URL.
+export function parseGradioOption(value: unknown, source: 'query' | 'header'): 'none' | undefined {
+	if (value === undefined) return undefined;
+	if (typeof value === 'string' && value.trim().toLowerCase() === 'none') return 'none';
+	// Do not log the supplied value: it may contain sensitive data.
+	logger.warn({ reason: 'unsupported_gradio_option', source }, 'Rejected unsupported Gradio option');
+	throw new Error('gradio and x-mcp-gradio only support "none". Manage saved Spaces in MCP settings.');
 }
 
-/**
- * Parses the gradio parameter to extract space IDs.
- * Does NOT construct subdomains - they must be fetched from the HuggingFace API.
- *
- * @param gradioParam - Comma-separated list of space IDs (e.g., "microsoft/Florence-2-large,acme/foo")
- * @returns Array of parsed space IDs
- *
- * @example
- * parseGradioSpaceIds('microsoft/Florence-2-large') // [{ name: 'microsoft/Florence-2-large' }]
- * parseGradioSpaceIds('microsoft/Florence-2-large,acme/foo') // [{ name: 'microsoft/Florence-2-large' }, { name: 'acme/foo' }]
- * parseGradioSpaceIds('none') // []
- */
-/**
- * Returns true when a `?gradio=` parameter explicitly disables Gradio Spaces (`none`, case-insensitive).
- */
-export function isGradioDisabled(gradioParam: string | undefined): boolean {
-	return typeof gradioParam === 'string' && gradioParam.trim().toLowerCase() === 'none';
-}
+const SPACE_ID_PART = /^\w(?:[\w.-]{0,94}\w)?$/;
 
-/**
- * Extracts explicit Space IDs from request headers (`x-mcp-gradio`), treating `none`
- * (case-insensitive) as disabled.
- */
-export function explicitGradioSpaces(headers?: Record<string, string> | null): string[] {
-	const gradio = headers?.['x-mcp-gradio'];
-	if (!gradio || isGradioDisabled(gradio)) {
-		return [];
-	}
-	return parseGradioSpaceIds(gradio).map((s) => s.name);
-}
-
-export function parseGradioSpaceIds(gradioParam: string): ParsedGradioSpace[] {
-	const spaces: ParsedGradioSpace[] = [];
-
-	// Treat special sentinel "none" as "disable gradio"
-	if (isGradioDisabled(gradioParam)) {
-		return spaces;
-	}
-
-	const entries = gradioParam
-		.split(',')
-		.map((s) => s.trim())
-		.filter((s) => s.length > 0);
-
-	for (const entry of entries) {
-		// Skip explicit "none" entries within a list
-		if (entry.toLowerCase() === 'none') {
-			continue;
-		}
-
-		// Validate exactly one slash in the middle (username/space-name format)
-		const slashCount = (entry.match(/\//g) || []).length;
-		const slashIndex = entry.indexOf('/');
-		const isValidFormat = slashCount === 1 && slashIndex > 0 && slashIndex < entry.length - 1;
-
-		if (!isValidFormat) {
-			logger.warn(
-				`Skipping invalid gradio entry "${entry}": must contain exactly one slash with content on both sides (format: username/space-name)`
-			);
-			continue;
-		}
-
-		spaces.push({ name: entry });
-		logger.debug(`Parsed gradio space ID: ${entry}`);
-	}
-
-	return spaces;
+export function isValidGradioSpaceId(name: unknown): name is string {
+	if (typeof name !== 'string' || name.includes('..') || name.includes('--')) return false;
+	const parts = name.split('/');
+	return parts.length === 2 && parts.every((part) => SPACE_ID_PART.test(part));
 }

@@ -11,6 +11,7 @@ import { createProgressRelay } from './utils/progress-relay.js';
 import { registerProxyAppResource, rewriteProxyAppToolMeta } from './utils/proxy-apps.js';
 import { createRemoteToolAnnotations } from './utils/remote-tool-annotations.js';
 import * as hfMcp from '@llmindset/hf-mcp';
+import { createHfSpaceMcpPolicy, parseAndValidateUrl } from '@llmindset/hf-mcp/network';
 
 // Define types for JSON Schema
 interface JsonSchemaProperty {
@@ -272,6 +273,11 @@ export function registerRemoteTools(
 	},
 	options: RegisterRemoteToolsOptions = {}
 ): void {
+	// App resources use the generic streamable proxy, so validate before handing it the Space token.
+	if (connection.mcpUrl) {
+		parseAndValidateUrl(connection.mcpUrl, createHfSpaceMcpPolicy());
+	}
+
 	const disabledTools = parseDisabledTools();
 	const registeredResources = new Set<string>();
 	connection.tools.forEach((tool, toolIndex) => {

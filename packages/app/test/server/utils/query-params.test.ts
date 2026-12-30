@@ -105,34 +105,25 @@ describe('extractQueryParamsToHeaders', () => {
 		expect(headers['content-type']).toBe('application/json');
 	});
 
-	it('should extract gradio query parameter to header', () => {
-		const req = {
-			query: { gradio: 'evalstate/flux1_schnell,foo/bar' },
-		} as unknown as Request;
-
-		const headers: Record<string, string> = {};
-		extractQueryParamsToHeaders(req, headers);
-
-		expect(headers['x-mcp-gradio']).toBe('evalstate/flux1_schnell,foo/bar');
-		expect(headers['x-mcp-bouquet']).toBeUndefined();
-		expect(headers['x-mcp-mix']).toBeUndefined();
+	it.each([
+		[{ gradio: 'none' }, {}],
+		[{}, { 'x-mcp-gradio': ' NONE ' }],
+		[{ gradio: 'None' }, { 'x-mcp-gradio': 'none' }],
+	])('normalizes the Gradio opt-out from query %j and headers %j', (query, headers) => {
+		extractQueryParamsToHeaders({ query } as Request, headers);
+		expect(headers).toEqual({ 'x-mcp-gradio': 'none' });
 	});
 
-	it('should extract gradio, bouquet, and mix together', () => {
-		const req = {
-			query: { 
-				bouquet: 'docs',
-				mix: 'search',
-				gradio: 'evalstate/flux1_schnell'
-			},
-		} as unknown as Request;
-
-		const headers: Record<string, string> = {};
-		extractQueryParamsToHeaders(req, headers);
-
-		expect(headers['x-mcp-bouquet']).toBe('docs');
-		expect(headers['x-mcp-mix']).toBe('search');
-		expect(headers['x-mcp-gradio']).toBe('evalstate/flux1_schnell');
+	it.each([
+		[{ gradio: 'owner/space' }, {}],
+		[{ gradio: 'none,owner/space' }, {}],
+		[{ gradio: '' }, {}],
+		[{ gradio: ['none', 'owner/space'] }, {}],
+		[{}, { 'x-mcp-gradio': 'owner/space' }],
+		[{ gradio: 'none' }, { 'x-mcp-gradio': 'owner/space' }],
+		[{ gradio: 'owner/space' }, { 'x-mcp-gradio': 'none' }],
+	])('rejects unsupported Gradio query %j or headers %j', (query, headers) => {
+		expect(() => extractQueryParamsToHeaders({ query } as Request, headers)).toThrow('only support "none"');
 	});
 
 	it('should set no-image header when no_image_content=true', () => {

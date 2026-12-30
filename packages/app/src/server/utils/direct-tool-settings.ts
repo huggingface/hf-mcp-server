@@ -71,7 +71,7 @@ export function withoutDiscoverySelectionHeaders(headers: Record<string, string>
  * `ToolSelectionStrategy` still intersects these settings with the caller's
  * resolved auth capabilities so under-scoped tokens cannot invoke privileged
  * tools. Generated Gradio aliases (`gr*`/`grp*`) return `undefined` so the
- * proxy layer can resolve saved or explicit `?gradio=` Spaces.
+ * proxy layer can resolve saved Spaces.
  */
 export function getDirectToolCallSettings(
 	request: unknown,
@@ -98,7 +98,7 @@ export function getDirectToolCallSettings(
 		return settingsFor([name], headers);
 	}
 
-	// Generated Gradio aliases (`gr*` / `grp*`) may come from saved settings or explicit ?gradio=.
+	// Generated Gradio aliases (`gr*` / `grp*`) come from saved settings.
 	if (isGradioTool(name)) {
 		return undefined;
 	}

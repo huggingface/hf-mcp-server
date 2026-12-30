@@ -11,6 +11,33 @@ afterEach(() => {
 });
 
 describe('Gradio Streamable HTTP endpoints', () => {
+	it.each([
+		'https://example.org',
+		'https://hf.space',
+		'https://demo.hf.space.example.org',
+		'https://demo.hf.space:8443',
+		'http://demo.hf.space',
+		'http://localhost:7860',
+	])('refuses authenticated requests to %s before fetch', async (origin) => {
+		const fetch = vi.fn();
+		vi.stubGlobal('fetch', fetch);
+		await expect(callGradioToolWithHeaders(`${origin}/gradio_api/mcp/`, 'predict', {}, 'hf_test')).rejects.toThrow();
+		expect(fetch).not.toHaveBeenCalled();
+	});
+
+	it('still supports custom Gradio endpoints without credentials', async () => {
+		vi.stubEnv('GRADIO_SKIP_INITIALIZE', 'true');
+		const fetch = vi.fn((_url: string, init: RequestInit) => {
+			expect(new Headers(init.headers).has('X-HF-Authorization')).toBe(false);
+			return new Response(null, { status: 404 });
+		});
+		vi.stubGlobal('fetch', fetch);
+		await expect(
+			callGradioToolWithHeaders('https://example.org/gradio_api/mcp/', 'predict', {}, undefined)
+		).rejects.toMatchObject({ status: 404 });
+		expect(fetch).toHaveBeenCalledOnce();
+	});
+
 	it.each([404, 405])('falls back on initialize HTTP %i and calls the tool once', async (status) => {
 		vi.stubEnv('GRADIO_SKIP_INITIALIZE', 'false');
 		const requests: string[] = [];
