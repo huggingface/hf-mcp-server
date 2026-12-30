@@ -271,9 +271,15 @@ export const createProxyServerFactory = (
 			logger.debug({ savedSpaceCount: settingsSpaceTools?.length ?? 0 }, 'Fetched saved Space tools for proxy');
 		}
 
-		const allSpaceNames = [...new Set(settingsSpaceTools?.map((s) => s.name).filter(isValidGradioSpaceId))];
+		const savedNames = settingsSpaceTools?.map((s) => s.name) ?? [];
+		const validNames = savedNames.filter(isValidGradioSpaceId);
+		const rejectedCount = savedNames.length - validNames.length;
+		if (rejectedCount > 0) {
+			logger.warn({ rejectedCount }, 'Skipping invalid saved Gradio Space IDs');
+		}
+		const allSpaceNames = [...new Set(validNames)];
 		if (allSpaceNames.length === 0) {
-			logger.debug('No Gradio spaces configured, using local tools only');
+			logger.debug('No valid Gradio spaces configured, using local tools only');
 			return result;
 		}
 

@@ -10,8 +10,8 @@ export function extractQueryParamsToHeaders(req: Request, headers: Record<string
 	const bouquet = req.query.bouquet as string | undefined;
 	const mix = Array.isArray(req.query.mix) ? req.query.mix.join(',') : (req.query.mix as string | undefined);
 	// Validate both inputs, even when the other one is already set to "none".
-	const gradio = parseGradioOption(req.query.gradio);
-	const gradioHeader = parseGradioOption(headers['x-mcp-gradio']);
+	const gradio = parseGradioOption(req.query.gradio, 'query');
+	const gradioHeader = parseGradioOption(headers['x-mcp-gradio'], 'header');
 	const streamable = req.query.streamable as string | undefined;
 	const anonymous = req.query.anon !== undefined;
 	const forceauth = req.query.forceauth as string | undefined;

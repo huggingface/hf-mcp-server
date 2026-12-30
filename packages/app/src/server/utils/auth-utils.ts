@@ -51,5 +51,5 @@ export function extractAuthBouquetAndMix(
 
 	const hfToken = tokenFromHeader || (options.allowDefaultHfToken ? process.env.DEFAULT_HF_TOKEN : undefined);
 
-	return { hfToken, bouquet, mix, gradio: parseGradioOption(headers?.['x-mcp-gradio']) };
+	return { hfToken, bouquet, mix, gradio: parseGradioOption(headers?.['x-mcp-gradio'], 'header') };
 }

@@ -1100,6 +1100,7 @@ export class StatelessHttpTransport extends BaseTransport {
 			extractQueryParamsToHeaders(req, headers);
 			validatePtcMix(headers);
 		} catch (error) {
+			this.trackError(400);
 			res.status(400).json(JsonRpcErrors.invalidRequest(extractJsonRpcId(req.body), (error as Error).message));
 			return;
 		}
@@ -1419,6 +1420,7 @@ export class StatelessHttpTransport extends BaseTransport {
 			extractQueryParamsToHeaders(req, headers);
 			validatePtcMix(headers);
 		} catch (error) {
+			this.trackError(400);
 			res.status(400).json(JsonRpcErrors.invalidRequest(extractJsonRpcId(req.body), (error as Error).message));
 			return;
 		}

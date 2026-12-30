@@ -1,5 +1,29 @@
 import { describe, it, expect } from 'vitest';
-import { isGradioTool, createGradioToolName } from '../../../src/server/utils/gradio-utils.js';
+import { isGradioTool, createGradioToolName, isValidGradioSpaceId } from '../../../src/server/utils/gradio-utils.js';
+
+describe('isValidGradioSpaceId', () => {
+	it.each(['a/b', 'Org-1/My_model.v2', `owner/${'a'.repeat(96)}`])('accepts %s', (name) => {
+		expect(isValidGradioSpaceId(name)).toBe(true);
+	});
+
+	it.each([
+		'owner',
+		'/space',
+		'owner/',
+		'owner/space/path',
+		'../space',
+		'owner/a..b',
+		'owner/a--b',
+		'owner/name?query',
+		'owner/name#fragment',
+		'owner/name%2Fextra',
+		`owner/${'a'.repeat(97)}`,
+		null,
+		42,
+	])('rejects %j', (name) => {
+		expect(isValidGradioSpaceId(name)).toBe(false);
+	});
+});
 
 describe('isGradioTool', () => {
 	describe('should return true for valid Gradio tool names', () => {

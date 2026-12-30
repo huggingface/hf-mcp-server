@@ -15,6 +15,7 @@ import { NodeStreamableHTTPServerTransport } from '@modelcontextprotocol/node';
 import { Client, StreamableHTTPClientTransport } from '@modelcontextprotocol/client';
 import { formatMetricsForAPI } from '../../../src/shared/transport-metrics.js';
 import express from 'express';
+import { logger } from '../../../src/server/utils/logger.js';
 import { createProgressRelay } from '../../../src/server/utils/progress-relay.js';
 import { z } from 'zod';
 import { registerEvents } from '../../../src/server/events/events.js';
@@ -947,6 +948,7 @@ describe('StatelessHttpTransport', () => {
 			const app = express();
 			app.use(express.json());
 			const factory = vi.fn<ServerFactory>();
+			const warn = vi.spyOn(logger, 'warn').mockImplementation(() => {});
 			transport = new StatelessHttpTransport(factory, app);
 			await transport.initialize();
 			const http = app.listen(0);
@@ -973,7 +975,13 @@ describe('StatelessHttpTransport', () => {
 					});
 				}
 				expect(factory).not.toHaveBeenCalled();
+				expect(transport.getMetrics().errors).toMatchObject({ expected: 2, unexpected: 0 });
+				expect(warn.mock.calls).toEqual([
+					[{ reason: 'unsupported_gradio_option', source: 'query' }, 'Rejected unsupported Gradio option'],
+					[{ reason: 'unsupported_gradio_option', source: 'header' }, 'Rejected unsupported Gradio option'],
+				]);
 			} finally {
+				warn.mockRestore();
 				await transport.cleanup();
 				await new Promise<void>((resolve) => http.close(() => resolve()));
 			}

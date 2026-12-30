@@ -1,6 +1,7 @@
 /**
  * Utility functions for handling Gradio endpoint detection and configuration
  */
+import { logger } from './logger.js';
 import { GRADIO_PREFIX, GRADIO_PRIVATE_PREFIX } from '../../shared/constants.js';
 
 /**
@@ -80,9 +81,11 @@ export function createGradioToolName(
 }
 
 // Explicit Space selection is unsupported. Never fall back to a different saved Space for an old URL.
-export function parseGradioOption(value: unknown): 'none' | undefined {
+export function parseGradioOption(value: unknown, source: 'query' | 'header'): 'none' | undefined {
 	if (value === undefined) return undefined;
 	if (typeof value === 'string' && value.trim().toLowerCase() === 'none') return 'none';
+	// Do not log the supplied value: it may contain sensitive data.
+	logger.warn({ reason: 'unsupported_gradio_option', source }, 'Rejected unsupported Gradio option');
 	throw new Error('gradio and x-mcp-gradio only support "none". Manage saved Spaces in MCP settings.');
 }
 
