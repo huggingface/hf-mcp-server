@@ -125,29 +125,33 @@ export class HubInspectTool {
 
 		// Auto-detect: attempt all three and aggregate. The same id may exist for multiple types.
 		const matches: string[] = [];
+		let timedOut = false;
 
 		try {
 			const r = await this.modelDetail.getDetails(repoId);
 			matches.push(`**Type: Model**\n\n${r.formatted}`);
-		} catch {
-			/* not a model */
+		} catch (error) {
+			timedOut ||= isLookupTimeout(error);
 		}
 
 		try {
 			const r = await this.datasetDetail.getDetails(repoId);
 			matches.push(`**Type: Dataset**\n\n${r.formatted}`);
-		} catch {
-			/* not a dataset */
+		} catch (error) {
+			timedOut ||= isLookupTimeout(error);
 		}
 
 		try {
 			const r = await this.getSpaceDetails(repoId);
 			matches.push(`**Type: Space**\n\n${r}`);
-		} catch {
-			/* not a space */
+		} catch (error) {
+			timedOut ||= isLookupTimeout(error);
 		}
 
 		if (matches.length === 0) {
+			if (timedOut) {
+				throw new Error(`Lookup for repo '${repoId}' timed out. Please retry or specify repo_type.`);
+			}
 			throw new Error(`Could not find repo '${repoId}' as model, dataset, or space.`);
 		}
 
@@ -233,6 +237,14 @@ export class HubInspectTool {
 }
 
 type HubInspectOperation = (typeof HUB_INSPECT_OPERATIONS)[number];
+
+function isLookupTimeout(error: unknown): boolean {
+	// Model and dataset details wrap the SDK error; spaceInfo throws it directly.
+	return (
+		error instanceof Error &&
+		(error.name === 'TimeoutError' || (error.cause instanceof Error && error.cause.name === 'TimeoutError'))
+	);
+}
 
 function normalizeOperations(operations: readonly HubInspectOperation[] | undefined): HubInspectOperation[] {
 	return operations && operations.length > 0 ? [...new Set(operations)] : ['overview'];
