@@ -1,5 +1,48 @@
-import { describe, it, expect } from 'vitest';
-import { isGradioTool, createGradioToolName, isValidGradioSpaceId } from '../../../src/server/utils/gradio-utils.js';
+import { describe, it, expect, vi } from 'vitest';
+import {
+	isGradioTool,
+	createGradioToolName,
+	isValidGradioSpaceId,
+	parseGradioOption,
+} from '../../../src/server/utils/gradio-utils.js';
+import { logger } from '../../../src/server/utils/logger.js';
+
+describe('parseGradioOption', () => {
+	it('summarizes legacy inputs once per source per minute without logging their values', () => {
+		vi.useFakeTimers();
+		const info = vi.spyOn(logger, 'info').mockImplementation(() => {});
+		try {
+			for (const value of ['org/private', 'all', '', 'a/b,c/d', ['a/b', 'unknown'], 'secret?token']) {
+				parseGradioOption(value, 'query');
+			}
+			expect(parseGradioOption('org/private', 'header')).toBe('skip-saved');
+			expect(parseGradioOption('none', 'query')).toBe('none');
+			expect(parseGradioOption('skip-saved')).toBe('skip-saved');
+			expect(info).not.toHaveBeenCalled();
+
+			vi.advanceTimersByTime(60_000);
+			const common = { reason: 'ignored_gradio_option', windowSeconds: 60 };
+			expect(info.mock.calls).toEqual([
+				[
+					{ ...common, source: 'query', counts: { spaceId: 3, all: 1, empty: 1, other: 1 } },
+					'Ignored legacy Gradio options',
+				],
+				[{ ...common, source: 'header', counts: { spaceId: 1 } }, 'Ignored legacy Gradio options'],
+			]);
+
+			parseGradioOption('', 'query');
+			vi.advanceTimersByTime(120_000);
+			expect(info).toHaveBeenCalledTimes(3);
+			expect(info).toHaveBeenLastCalledWith(
+				{ ...common, source: 'query', counts: { empty: 1 } },
+				'Ignored legacy Gradio options'
+			);
+		} finally {
+			info.mockRestore();
+			vi.useRealTimers();
+		}
+	});
+});
 
 describe('isValidGradioSpaceId', () => {
 	it.each(['a/b', 'Org-1/My_model.v2', `owner/${'a'.repeat(96)}`])('accepts %s', (name) => {

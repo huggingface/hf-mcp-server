@@ -191,6 +191,31 @@ describe('runtime proxy credential forwarding', () => {
 		await server.close();
 	});
 
+	it.each(['org/legacy', 'skip-saved'])('does not bind cached aliases to saved Spaces for %s', async (gradio) => {
+		vi.mocked(getProxyToolsConfig).mockReturnValue([]);
+		const discover = vi.spyOn(gradioDiscovery, 'getGradioSpaces').mockResolvedValue([]);
+		const api = new McpApiClient({ type: 'external', externalUrl: 'https://settings.example' });
+		const getSettings = vi.spyOn(api, 'getSettings').mockResolvedValue(DEFAULT_SETTINGS);
+		const factory = createProxyServerFactory(api, async () => {
+			const server = createServer();
+			server.registerTool('local', { inputSchema: {} }, async () => ({ content: [] }));
+			return { server, capabilities: FULL_WRITE_CAPABILITIES };
+		});
+		const headers = { authorization: `Bearer ${HF_TOKEN}`, 'x-mcp-gradio': gradio };
+		const { server } = await factory(headers, {
+			builtInTools: [],
+			spaceTools: [{ _id: '1', name: 'org/saved', subdomain: 'org-saved', emoji: '' }],
+		});
+		await withClient(server, async (client) => {
+			expect((await client.listTools()).tools.map((tool) => tool.name)).toEqual(['local']);
+			await expect(client.callTool({ name: 'gr1_generate', arguments: {} })).rejects.toThrow();
+		});
+		const withoutSettings = await factory(headers);
+		await withoutSettings.server.close();
+		expect(getSettings).not.toHaveBeenCalled();
+		expect(discover).not.toHaveBeenCalled();
+	});
+
 	it('skips saved Space lookup and discovery for authenticated named bouquets', async () => {
 		vi.mocked(getProxyToolsConfig).mockReturnValue([]);
 		const discover = vi.spyOn(gradioDiscovery, 'getGradioSpaces').mockResolvedValue([]);

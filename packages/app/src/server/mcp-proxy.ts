@@ -254,11 +254,9 @@ export const createProxyServerFactory = (
 
 		const stripImageContent = noImageFromHeader || behaviorFlags?.stripGradioImages === true;
 
-		// Skip Gradio endpoints if explicitly disabled
-		if (gradio === 'none') {
-			logger.debug('Gradio endpoints explicitly disabled via gradio="none"');
-			return result;
-		}
+		// Both opt-outs and retired explicit selections suppress saved aliases.
+		// Only "none" also disables dynamic_space invocation in the local server.
+		if (gradio === 'none' || gradio === 'skip-saved') return result;
 
 		// Named bouquets never include saved Spaces.
 		if (bouquet && bouquet !== 'all') return result;

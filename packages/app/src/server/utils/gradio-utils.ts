@@ -80,13 +80,53 @@ export function createGradioToolName(
 	return `${prefix}${indexStr}_${sanitizedName}`;
 }
 
-// Explicit Space selection is unsupported. Never fall back to a different saved Space for an old URL.
-export function parseGradioOption(value: unknown, source: 'query' | 'header'): 'none' | undefined {
+type GradioOptionSource = 'query' | 'header';
+
+type GradioMode = 'none' | 'skip-saved' | undefined;
+
+// Count only fixed categories, never raw options. Emit at most one summary per source per worker per minute.
+const ignoredOptions = new Map<GradioOptionSource, Record<string, number>>();
+
+function recordIgnoredOption(source: GradioOptionSource, kind: 'all' | 'spaceId' | 'empty' | 'other'): void {
+	let counts = ignoredOptions.get(source);
+	if (!counts) {
+		counts = {};
+		ignoredOptions.set(source, counts);
+		setTimeout(() => {
+			ignoredOptions.delete(source);
+			logger.info(
+				{ reason: 'ignored_gradio_option', source, counts, windowSeconds: 60 },
+				'Ignored legacy Gradio options'
+			);
+		}, 60_000).unref();
+	}
+	counts[kind] = (counts[kind] ?? 0) + 1;
+}
+
+// Old clients could prepend explicit Spaces to the saved list. Never let a cached
+// alias like gr1_generate silently resolve to a different saved Space.
+export function parseGradioOption(value: unknown, source?: GradioOptionSource): GradioMode {
 	if (value === undefined) return undefined;
-	if (typeof value === 'string' && value.trim().toLowerCase() === 'none') return 'none';
-	// Do not log the supplied value: it may contain sensitive data.
-	logger.warn({ reason: 'unsupported_gradio_option', source }, 'Rejected unsupported Gradio option');
-	throw new Error('gradio and x-mcp-gradio only support "none". Manage saved Spaces in MCP settings.');
+	// Only the HTTP normalization step sets this internal marker.
+	if (!source && value === 'skip-saved') return 'skip-saved';
+
+	let mode: GradioMode;
+	for (const item of Array.isArray(value) ? value : [value]) {
+		if (typeof item !== 'string') continue;
+		for (const entry of item.split(',')) {
+			const option = entry.trim();
+			if (option.toLowerCase() === 'none') return 'none';
+			// Match the old parser's owner/name shape, not just today's stricter saved-ID policy.
+			if (/^[^/]+\/[^/]+$/.test(option)) mode = 'skip-saved';
+		}
+	}
+
+	if (source) {
+		const option = typeof value === 'string' ? value.trim().toLowerCase() : undefined;
+		const kind = mode ? 'spaceId' : option === 'all' ? 'all' : option === '' ? 'empty' : 'other';
+		recordIgnoredOption(source, kind);
+	}
+	return mode;
 }
 
 const SPACE_ID_PART = /^\w(?:[\w.-]{0,94}\w)?$/;
