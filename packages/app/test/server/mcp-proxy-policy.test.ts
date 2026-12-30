@@ -4,6 +4,7 @@ import { McpServer } from '@modelcontextprotocol/server';
 import { ANONYMOUS_CAPABILITIES, FULL_WRITE_CAPABILITIES } from '@llmindset/hf-mcp';
 import { createProxyServerFactory, registerProxyToolsFromConfig } from '../../src/server/mcp-proxy.js';
 import { McpApiClient } from '../../src/server/utils/mcp-api-client.js';
+import * as gradioDiscovery from '../../src/server/utils/gradio-discovery.js';
 import { createProxyAppResourceUri } from '../../src/server/utils/proxy-apps.js';
 import { getProxyToolsConfig, type ProxyToolDefinition } from '../../src/server/utils/proxy-tools-config.js';
 import { logToolQuery } from '../../src/server/utils/query-logger.js';
@@ -164,6 +165,28 @@ describe('runtime proxy access policy', () => {
 });
 
 describe('runtime proxy credential forwarding', () => {
+	it('discovers valid saved Spaces when the Gradio option is absent', async () => {
+		vi.mocked(getProxyToolsConfig).mockReturnValue([]);
+		const discover = vi.spyOn(gradioDiscovery, 'getGradioSpaces').mockResolvedValue([]);
+		const api = new McpApiClient({ type: 'external', externalUrl: 'https://settings.example' });
+		const factory = createProxyServerFactory(api, async () => ({
+			server: createServer(),
+			capabilities: FULL_WRITE_CAPABILITIES,
+		}));
+		const { server } = await factory(
+			{ authorization: `Bearer ${HF_TOKEN}` },
+			{
+				builtInTools: [],
+				spaceTools: [
+					{ _id: '1', name: 'owner/name#fragment', subdomain: 'ignored', emoji: '' },
+					{ _id: '2', name: 'org/saved', subdomain: 'org-saved', emoji: '' },
+				],
+			}
+		);
+		expect(discover).toHaveBeenCalledExactlyOnceWith(['org/saved'], HF_TOKEN);
+		await server.close();
+	});
+
 	for (const allowAnonymous of [undefined, false, true]) {
 		it.each([undefined, true, false])(
 			`allows authenticated access with allowAnonymous=${String(allowAnonymous)}, forwarding=%s`,

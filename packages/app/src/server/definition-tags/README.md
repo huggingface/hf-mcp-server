@@ -30,10 +30,9 @@ cheap to build**: no per-user settings fetch, and at most the default Gradio Spa
 
 | Request                                                                          | Eligible |
 | -------------------------------------------------------------------------------- | -------- |
-| Anonymous (no token, or `?anon`), no gradio selection                            | yes      |
-| Named bouquet other than `all` (`?bouquet=search`), no gradio selection          | yes      |
+| Anonymous (no token, or `?anon`)                                                 | yes      |
+| Named bouquet other than `all` (`?bouquet=search`)                               | yes      |
 | Authenticated without a bouquet, or with `bouquet=all` (settings fetch / Gradio) | no       |
-| Explicit gradio selection other than `none`                                      | no       |
 | stdio                                                                            | no       |
 
 Cache hints are always `private`. `public` would mean every caller gets the same

@@ -1,3 +1,4 @@
+import { parseGradioOption } from './gradio-utils.js';
 import { logger } from '../utils/logger.js';
 
 /**
@@ -19,12 +20,11 @@ export function extractAuthBouquetAndMix(
 	hfToken: string | undefined;
 	bouquet: string | undefined;
 	mix: string[] | undefined;
-	gradio: string | undefined;
+	gradio: 'none' | undefined;
 } {
 	let tokenFromHeader: string | undefined;
 	let bouquet: string | undefined;
 	let mix: string[] | undefined;
-	let gradio: string | undefined;
 
 	if (headers) {
 		// Extract token from Authorization header
@@ -47,15 +47,9 @@ export function extractAuthBouquetAndMix(
 			mix = parseListParam(headers['x-mcp-mix']);
 			logger.trace({ mix }, 'Mix parameter received');
 		}
-
-		// Extract gradio from custom header
-		if ('x-mcp-gradio' in headers) {
-			gradio = headers['x-mcp-gradio'];
-			logger.trace({ gradio }, 'Gradio parameter received');
-		}
 	}
 
 	const hfToken = tokenFromHeader || (options.allowDefaultHfToken ? process.env.DEFAULT_HF_TOKEN : undefined);
 
-	return { hfToken, bouquet, mix, gradio };
+	return { hfToken, bouquet, mix, gradio: parseGradioOption(headers?.['x-mcp-gradio']) };
 }

@@ -886,7 +886,7 @@ export const createServerFactory = (sharedApiClient: McpApiClient): ServerFactor
 							observe({ errorMetadata: { stage: 'configuration', code: 'invoke_disabled' } });
 							const errorMessage =
 								'The invoke operation is disabled because gradio=none is set. ' +
-								'To use invoke, remove gradio=none from your headers or set gradio to a space ID. ' +
+								'To use invoke, remove the gradio=none query parameter or x-mcp-gradio header. ' +
 								`You can still use operation=${VIEW_PARAMETERS} to inspect the tool schema.`;
 							return {
 								content: [{ type: 'text', text: errorMessage }],
