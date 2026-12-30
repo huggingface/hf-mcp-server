@@ -151,7 +151,7 @@ function passesPrecedingModernLadderRungs(body: unknown, standardHeaders: Modern
 	) {
 		return false;
 	}
-	if (typeof standardHeaders.mcpMethod !== 'string' || stripHttpOws(standardHeaders.mcpMethod) !== EVENTS_POLL_METHOD) {
+	if (typeof standardHeaders.mcpMethod !== 'string' || stripHttpOws(standardHeaders.mcpMethod) !== body.method) {
 		return false;
 	}
 	return true;

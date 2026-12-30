@@ -1264,7 +1264,11 @@ describe('StatelessHttpTransport', () => {
 								...(method === 'events/subscribe'
 									? { delivery: { mode: 'webhook', url: 'https://example.com/hook' } }
 									: {}),
-								_meta: { 'io.modelcontextprotocol/protocolVersion': '2026-07-28' },
+								_meta: {
+									'io.modelcontextprotocol/protocolVersion': '2026-07-28',
+									'io.modelcontextprotocol/clientInfo': { name: 'events-client', version: '1.0.0' },
+									'io.modelcontextprotocol/clientCapabilities': {},
+								},
 							},
 						}),
 					});

@@ -10,7 +10,7 @@ import { CHANGELOG_PUBLISHED } from '../../src/server/events/changelog-events.js
 
 type RequestHandler = (params: Record<string, unknown>) => unknown;
 
-function handlers(principal: string | undefined = 'alice'): Map<string, RequestHandler> {
+function handlers(principal: string | null = 'alice'): Map<string, RequestHandler> {
 	const registered = new Map<string, RequestHandler>();
 	const server = {
 		server: {
@@ -19,7 +19,7 @@ function handlers(principal: string | undefined = 'alice'): Map<string, RequestH
 			},
 		},
 	} as unknown as McpServer;
-	registerEvents(server, undefined, principal);
+	registerEvents(server, undefined, principal ?? undefined);
 	return registered;
 }
 
@@ -72,7 +72,7 @@ describe('delivery modes the server does not offer', () => {
 	it.each([EVENTS_SUBSCRIBE_METHOD, EVENTS_UNSUBSCRIBE_METHOD])(
 		'%s answers Forbidden without an authenticated principal',
 		(method) => {
-			const handler = handlers(undefined).get(method);
+			const handler = handlers(null).get(method);
 			if (!handler) throw new Error(`${method} was not registered`);
 
 			const error = errorOf(() => handler({ name: CHANGELOG_PUBLISHED, arguments: {} }));
@@ -82,7 +82,7 @@ describe('delivery modes the server does not offer', () => {
 	);
 
 	it('events/stream needs no principal, so an anonymous caller still gets Unsupported', () => {
-		const handler = handlers(undefined).get(EVENTS_STREAM_METHOD);
+		const handler = handlers(null).get(EVENTS_STREAM_METHOD);
 		if (!handler) throw new Error('events/stream was not registered');
 
 		expect(errorOf(() => handler({ name: CHANGELOG_PUBLISHED, arguments: {} })).code).toBe(-32026);
