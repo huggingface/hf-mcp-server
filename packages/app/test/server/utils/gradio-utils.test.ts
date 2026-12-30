@@ -8,38 +8,37 @@ import {
 import { logger } from '../../../src/server/utils/logger.js';
 
 describe('parseGradioOption', () => {
-	it('summarizes rejections per source and minute without retaining supplied values', () => {
+	it('summarizes legacy inputs once per source per minute without logging their values', () => {
 		vi.useFakeTimers();
-		const warn = vi.spyOn(logger, 'warn').mockImplementation(() => {});
+		const info = vi.spyOn(logger, 'info').mockImplementation(() => {});
 		try {
-			const values = ['org/private', 'other/site', '', 'a/b,c/d', ['a/b', 'none'], 'secret?token'];
-			for (const value of values) {
-				expect(() => parseGradioOption(value, 'query')).toThrow('https://huggingface.co/settings/mcp');
+			for (const value of ['org/private', 'all', '', 'a/b,c/d', ['a/b', 'unknown'], 'secret?token']) {
+				parseGradioOption(value, 'query');
 			}
-			expect(() => parseGradioOption('org/private', 'header')).toThrow();
+			expect(parseGradioOption('org/private', 'header')).toBe('skip-saved');
 			expect(parseGradioOption('none', 'query')).toBe('none');
-			expect(parseGradioOption(' ALL ', 'header')).toBeUndefined();
-			expect(warn).not.toHaveBeenCalled();
+			expect(parseGradioOption('skip-saved')).toBe('skip-saved');
+			expect(info).not.toHaveBeenCalled();
 
 			vi.advanceTimersByTime(60_000);
-			const common = { reason: 'unsupported_gradio_option', windowSeconds: 60 };
-			expect(warn.mock.calls).toEqual([
+			const common = { reason: 'ignored_gradio_option', windowSeconds: 60 };
+			expect(info.mock.calls).toEqual([
 				[
-					{ ...common, source: 'query', counts: { spaceId: 2, empty: 1, list: 1, repeated: 1, other: 1 } },
-					'Rejected unsupported Gradio options',
+					{ ...common, source: 'query', counts: { spaceId: 3, all: 1, empty: 1, other: 1 } },
+					'Ignored legacy Gradio options',
 				],
-				[{ ...common, source: 'header', counts: { spaceId: 1 } }, 'Rejected unsupported Gradio options'],
+				[{ ...common, source: 'header', counts: { spaceId: 1 } }, 'Ignored legacy Gradio options'],
 			]);
 
-			expect(() => parseGradioOption('', 'query')).toThrow();
+			parseGradioOption('', 'query');
 			vi.advanceTimersByTime(120_000);
-			expect(warn).toHaveBeenCalledTimes(3);
-			expect(warn).toHaveBeenLastCalledWith(
+			expect(info).toHaveBeenCalledTimes(3);
+			expect(info).toHaveBeenLastCalledWith(
 				{ ...common, source: 'query', counts: { empty: 1 } },
-				'Rejected unsupported Gradio options'
+				'Ignored legacy Gradio options'
 			);
 		} finally {
-			warn.mockRestore();
+			info.mockRestore();
 			vi.useRealTimers();
 		}
 	});

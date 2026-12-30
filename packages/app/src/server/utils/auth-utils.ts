@@ -20,7 +20,7 @@ export function extractAuthBouquetAndMix(
 	hfToken: string | undefined;
 	bouquet: string | undefined;
 	mix: string[] | undefined;
-	gradio: 'none' | undefined;
+	gradio: ReturnType<typeof parseGradioOption>;
 } {
 	let tokenFromHeader: string | undefined;
 	let bouquet: string | undefined;
@@ -51,5 +51,5 @@ export function extractAuthBouquetAndMix(
 
 	const hfToken = tokenFromHeader || (options.allowDefaultHfToken ? process.env.DEFAULT_HF_TOKEN : undefined);
 
-	return { hfToken, bouquet, mix, gradio: parseGradioOption(headers?.['x-mcp-gradio'], 'header') };
+	return { hfToken, bouquet, mix, gradio: parseGradioOption(headers?.['x-mcp-gradio']) };
 }

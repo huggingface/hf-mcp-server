@@ -108,8 +108,11 @@ describe('extractQueryParamsToHeaders', () => {
 	it.each([
 		[{ gradio: 'all' }, {}],
 		[{}, { 'x-mcp-gradio': ' ALL ' }],
-		[{ gradio: 'All' }, { 'x-mcp-gradio': 'all' }],
-	])('treats standalone Gradio all as the default for query %j and headers %j', (query, headers) => {
+		[{ gradio: 'full' }, { 'x-mcp-gradio': '*' }],
+		[{ gradio: '' }, {}],
+		[{ gradio: ['true', 'anything'] }, {}],
+		[{ gradio: 'auto,yes' }, { 'x-mcp-gradio': 'skip-saved' }],
+	])('ignores legacy Gradio options for query %j and headers %j', (query, headers) => {
 		extractQueryParamsToHeaders({ query } as Request, headers);
 		expect(headers).not.toHaveProperty('x-mcp-gradio');
 	});
@@ -120,6 +123,10 @@ describe('extractQueryParamsToHeaders', () => {
 		[{ gradio: 'none' }, {}],
 		[{}, { 'x-mcp-gradio': ' NONE ' }],
 		[{ gradio: 'None' }, { 'x-mcp-gradio': 'none' }],
+		[{ gradio: 'none' }, { 'x-mcp-gradio': 'owner/space' }],
+		[{ gradio: 'owner/space' }, { 'x-mcp-gradio': 'none' }],
+		[{ gradio: ['none', 'owner/space'] }, {}],
+		[{}, { 'x-mcp-gradio': 'owner/space, NONE' }],
 	])('normalizes the Gradio opt-out from query %j and headers %j', (query, headers) => {
 		extractQueryParamsToHeaders({ query } as Request, headers);
 		expect(headers).toEqual({ 'x-mcp-gradio': 'none' });
@@ -127,18 +134,15 @@ describe('extractQueryParamsToHeaders', () => {
 
 	it.each([
 		[{ gradio: 'owner/space' }, {}],
-		[{ gradio: 'none,owner/space' }, {}],
 		[{ gradio: 'all,owner/space' }, {}],
 		[{ gradio: ['all', 'owner/space'] }, {}],
 		[{ gradio: 'all' }, { 'x-mcp-gradio': 'owner/space' }],
 		[{ gradio: 'owner/space' }, { 'x-mcp-gradio': 'all' }],
-		[{ gradio: '' }, {}],
-		[{ gradio: ['none', 'owner/space'] }, {}],
 		[{}, { 'x-mcp-gradio': 'owner/space' }],
-		[{ gradio: 'none' }, { 'x-mcp-gradio': 'owner/space' }],
-		[{ gradio: 'owner/space' }, { 'x-mcp-gradio': 'none' }],
-	])('rejects unsupported Gradio query %j or headers %j', (query, headers) => {
-		expect(() => extractQueryParamsToHeaders({ query } as Request, headers)).toThrow('only support "none"');
+		[{}, { 'x-mcp-gradio': 'full,org/old--name' }],
+	])('neutralizes explicit Space selections from query %j and headers %j', (query, headers) => {
+		extractQueryParamsToHeaders({ query } as Request, headers);
+		expect(headers).toEqual({ 'x-mcp-gradio': 'skip-saved' });
 	});
 
 	it('should set no-image header when no_image_content=true', () => {

@@ -75,15 +75,29 @@ async function withClient(
 }
 
 describe('HTTP definition tags context', () => {
-	it.each(ERAS)('treats legacy gradio=all as default during discovery and calls (%s)', async (version) => {
-		const { factory, callback } = createFixtureFactory();
-		await withClient(factory, 'gradio=all', version, async (client) => {
-			const listing = await client.listTools();
-			expect(listing.tools.map((tool) => tool.name)).toContain('hf_whoami');
-			expect(factory.mock.calls.at(-1)?.[0]).not.toHaveProperty('x-mcp-gradio');
-			await client.callTool({ name: 'hf_whoami', arguments: {} });
-			expect(callback).toHaveBeenCalledOnce();
-		});
+	it.each(ERAS)('keeps discovery and calls working with legacy Gradio inputs (%s)', async (version) => {
+		for (const [query, headers, mode] of [
+			['gradio=all', {}, undefined],
+			['gradio=anything', {}, undefined],
+			['gradio=owner%2Fspace', {}, 'skip-saved'],
+			['', { 'x-mcp-gradio': 'owner/space' }, 'skip-saved'],
+		] as const) {
+			const { factory, callback } = createFixtureFactory();
+			await withClient(
+				factory,
+				query,
+				version,
+				async (client) => {
+					const listing = await client.listTools();
+					expect(listing.tools.map((tool) => tool.name)).toContain('hf_whoami');
+					expect(factory.mock.calls.at(-1)?.[0]?.['x-mcp-gradio']).toBe(mode);
+					await client.callTool({ name: 'hf_whoami', arguments: {} });
+					expect(callback).toHaveBeenCalledOnce();
+					expect(factory.mock.calls.at(-1)?.[0]?.['x-mcp-gradio']).toBe(mode);
+				},
+				headers
+			);
+		}
 	});
 
 	it.each(ERAS)('eligible (named bouquet): tags, discovery, and memo-checked calls (%s)', async (version) => {

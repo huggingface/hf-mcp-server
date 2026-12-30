@@ -82,47 +82,51 @@ export function createGradioToolName(
 
 type GradioOptionSource = 'query' | 'header';
 
-function rejectedOptionKind(value: unknown) {
-	if (Array.isArray(value)) return 'repeated';
-	if (typeof value !== 'string') return 'other';
-	const option = value.trim();
-	if (!option) return 'empty';
-	if (option.includes(',')) return 'list';
-	return isValidGradioSpaceId(option) ? 'spaceId' : 'other';
-}
+type GradioMode = 'none' | 'skip-saved' | undefined;
 
-// Keep only fixed categories, never raw options. HTTP metrics still count each rejected request.
-const rejections = new Map<GradioOptionSource, Record<string, number>>();
+// Count only fixed categories, never raw options. Emit at most one summary per source per worker per minute.
+const ignoredOptions = new Map<GradioOptionSource, Record<string, number>>();
 
-function recordRejection(source: GradioOptionSource, kind: ReturnType<typeof rejectedOptionKind>): void {
-	let counts = rejections.get(source);
+function recordIgnoredOption(source: GradioOptionSource, kind: 'all' | 'spaceId' | 'empty' | 'other'): void {
+	let counts = ignoredOptions.get(source);
 	if (!counts) {
 		counts = {};
-		rejections.set(source, counts);
+		ignoredOptions.set(source, counts);
 		setTimeout(() => {
-			rejections.delete(source);
-			logger.warn(
-				{ reason: 'unsupported_gradio_option', source, counts, windowSeconds: 60 },
-				'Rejected unsupported Gradio options'
+			ignoredOptions.delete(source);
+			logger.info(
+				{ reason: 'ignored_gradio_option', source, counts, windowSeconds: 60 },
+				'Ignored legacy Gradio options'
 			);
 		}, 60_000).unref();
 	}
 	counts[kind] = (counts[kind] ?? 0) + 1;
 }
 
-// Explicit Space selection is unsupported. Never fall back to a different saved Space for an old URL.
-export function parseGradioOption(value: unknown, source: GradioOptionSource): 'none' | undefined {
+// Old clients could prepend explicit Spaces to the saved list. Never let a cached
+// alias like gr1_generate silently resolve to a different saved Space.
+export function parseGradioOption(value: unknown, source?: GradioOptionSource): GradioMode {
 	if (value === undefined) return undefined;
-	if (typeof value === 'string') {
-		const option = value.trim().toLowerCase();
-		if (option === 'none') return 'none';
-		// Legacy clients send "all" for the default, not an explicit Space selection.
-		if (option === 'all') return undefined;
+	// Only the HTTP normalization step sets this internal marker.
+	if (!source && value === 'skip-saved') return 'skip-saved';
+
+	let mode: GradioMode;
+	for (const item of Array.isArray(value) ? value : [value]) {
+		if (typeof item !== 'string') continue;
+		for (const entry of item.split(',')) {
+			const option = entry.trim();
+			if (option.toLowerCase() === 'none') return 'none';
+			// Match the old parser's owner/name shape, not just today's stricter saved-ID policy.
+			if (/^[^/]+\/[^/]+$/.test(option)) mode = 'skip-saved';
+		}
 	}
-	recordRejection(source, rejectedOptionKind(value));
-	throw new Error(
-		'gradio and x-mcp-gradio only support "none" or "all". Remove the option and connect Spaces at https://huggingface.co/settings/mcp.'
-	);
+
+	if (source) {
+		const option = typeof value === 'string' ? value.trim().toLowerCase() : undefined;
+		const kind = mode ? 'spaceId' : option === 'all' ? 'all' : option === '' ? 'empty' : 'other';
+		recordIgnoredOption(source, kind);
+	}
+	return mode;
 }
 
 const SPACE_ID_PART = /^\w(?:[\w.-]{0,94}\w)?$/;

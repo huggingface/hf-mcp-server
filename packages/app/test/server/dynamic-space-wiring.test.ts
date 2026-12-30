@@ -25,7 +25,7 @@ vi.mock('@llmindset/hf-mcp', async (importOriginal) => {
 	};
 });
 
-async function call(operation: string | undefined, disabled = false) {
+async function call(operation: string | undefined, gradio?: string) {
 	const apiClient = new McpApiClient(
 		{ type: 'static' },
 		{
@@ -39,7 +39,7 @@ async function call(operation: string | undefined, disabled = false) {
 	const { server } = await createServerFactory(apiClient)(
 		{
 			authorization: 'Bearer test-token',
-			...(disabled ? { 'x-mcp-gradio': 'none' } : {}),
+			...(gradio ? { 'x-mcp-gradio': gradio } : {}),
 		},
 		{ builtInTools: ['dynamic_space'], spaceTools: [] }
 	);
@@ -87,8 +87,15 @@ describe('dynamic_space MCP wiring', () => {
 		vi.clearAllMocks();
 	});
 
+	it('allows dynamic invocation when a legacy selection suppresses saved Spaces', async () => {
+		mocks.execute.mockResolvedValue({ result: { content: [] }, isError: false, warnings: [] });
+		const result = await call('invoke', 'skip-saved');
+		expect(result.isError).not.toBe(true);
+		expect(mocks.execute).toHaveBeenCalledOnce();
+	});
+
 	it.each(['invoke', 'INVOKE'])('blocks disabled %s before execution', async (operation) => {
-		const result = await call(operation, true);
+		const result = await call(operation, 'none');
 		expect(mocks.execute).not.toHaveBeenCalled();
 		expect(result.isError).toBe(true);
 		expect(result.content).toEqual([{ type: 'text', text: expect.stringContaining('invoke operation is disabled') }]);

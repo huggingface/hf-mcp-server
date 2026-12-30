@@ -9,7 +9,7 @@ import { parseGradioOption } from './gradio-utils.js';
 export function extractQueryParamsToHeaders(req: Request, headers: Record<string, string>): void {
 	const bouquet = req.query.bouquet as string | undefined;
 	const mix = Array.isArray(req.query.mix) ? req.query.mix.join(',') : (req.query.mix as string | undefined);
-	// Validate both inputs, even when the other one is already set to "none".
+	// Only forward normalized modes. An explicit opt-out wins over a legacy Space selection.
 	const gradio = parseGradioOption(req.query.gradio, 'query');
 	const gradioHeader = parseGradioOption(headers['x-mcp-gradio'], 'header');
 	const streamable = req.query.streamable as string | undefined;
@@ -28,7 +28,7 @@ export function extractQueryParamsToHeaders(req: Request, headers: Record<string
 		headers['x-mcp-mix'] = mix;
 	}
 	if (gradio || gradioHeader) {
-		headers['x-mcp-gradio'] = 'none';
+		headers['x-mcp-gradio'] = gradio === 'none' || gradioHeader === 'none' ? 'none' : 'skip-saved';
 	} else if (headers['x-mcp-gradio'] !== undefined) {
 		delete headers['x-mcp-gradio'];
 	}
