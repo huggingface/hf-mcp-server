@@ -3,12 +3,9 @@ import { jobSubmissionLabelsSchema } from '../types.js';
 import type { JobArch, JobSpec, JobVolume, JobVolumeType } from '../types.js';
 import { parse as parseShellArgs } from 'shell-quote';
 
-interface EnvToken {
-	type: 'env';
-	key: string;
-}
-
 const SPECIAL_PARAMS = new Set(['*', '@', '#', '?', '!', '-', '_']);
+/** Marks the end of a plain variable name while tokenizing. NUL cannot occur in an argv entry. */
+const ENV_NAME_END = '\0';
 const HF_VOLUME_PREFIX = 'hf://';
 const VOLUME_FORMAT_HELP =
 	'Expected format: hf://[TYPE/]OWNER/NAME[@REVISION][/PATH]:/MOUNT_PATH[:ro|:rw], ' +
@@ -58,10 +55,6 @@ function isUnsafeSubpathSegment(segment: string): boolean {
 	return false;
 }
 
-function isEnvToken(entry: unknown): entry is EnvToken {
-	return Boolean(entry && typeof entry === 'object' && (entry as EnvToken).type === 'env');
-}
-
 function formatEnvReference(key: string): string {
 	if (key === '') {
 		return '$';
@@ -72,7 +65,7 @@ function formatEnvReference(key: string): string {
 	}
 
 	if (/^[A-Za-z0-9_]+$/.test(key)) {
-		return `$${key}`;
+		return `$${key}${ENV_NAME_END}`;
 	}
 
 	if (SPECIAL_PARAMS.has(key)) {
@@ -80,6 +73,13 @@ function formatEnvReference(key: string): string {
 	}
 
 	return `\${${key}}`;
+}
+
+/** Remove the name markers, adding braces where the following text would otherwise extend the name. */
+function finishEnvReferences(arg: string): string {
+	return arg
+		.split(ENV_NAME_END)
+		.reduce((head, tail) => (/^\w/.test(tail) ? head.replace(/\$(\w+)$/, '${$1}') : head) + tail);
 }
 
 const TIMEOUT_UNITS: Record<string, number> = {
@@ -171,8 +171,9 @@ export function parseCommand(command: string | string[]): { command: string[]; a
 		return { command, arguments: [] };
 	}
 
-	// Tokenize the command string without expanding environment references
-	const parsed = parseShellArgs<EnvToken>(command, (key) => ({ type: 'env', key }));
+	// Tokenize the command string without expanding environment references. The callback must return
+	// strings: shell-quote splits the surrounding argument wherever it returns an object.
+	const parsed = parseShellArgs(command, formatEnvReference);
 
 	// Convert parsed result to string array
 	// shell-quote can return various types (strings, objects for operators, etc.)
@@ -180,9 +181,7 @@ export function parseCommand(command: string | string[]): { command: string[]; a
 	const stringArgs: string[] = [];
 	for (const arg of parsed) {
 		if (typeof arg === 'string') {
-			stringArgs.push(arg);
-		} else if (isEnvToken(arg)) {
-			stringArgs.push(formatEnvReference(arg.key));
+			stringArgs.push(finishEnvReferences(arg));
 		} else {
 			// If we encounter a non-string (like operators), throw an error
 			throw new Error(
