@@ -233,6 +233,17 @@ describe('Jobs Command Translation', () => {
 			expect(result.command).toEqual(['echo', '$FOO', '$BAR']);
 		});
 
+		it.each([
+			['bash -c "for i in 1 2; do echo $i; done"', ['bash', '-c', 'for i in 1 2; do echo $i; done']],
+			['python train.py --out=$HOME/out', ['python', 'train.py', '--out=$HOME/out']],
+			['echo $A$B "$A $B"', ['echo', '$A$B', '$A $B']],
+			['echo ${FOO}bar "$FOO"bar ${FOO}/bar', ['echo', '${FOO}bar', '${FOO}bar', '$FOO/bar']],
+			['echo pre${FOO:-x}post "$?s"', ['echo', 'pre${FOO:-x}post', '$?s']],
+			['grep "foo$" file', ['grep', 'foo$', 'file']],
+		])('should keep variable references inside their argument: %s', (command, expected) => {
+			expect(parseCommand(command).command).toEqual(expected);
+		});
+
 		it('should handle multiline Python in array format', () => {
 			const result = parseCommand(['python', '-c', 'import sys\nprint("hello")\nprint("world")']);
 			expect(result.command).toEqual(['python', '-c', 'import sys\nprint("hello")\nprint("world")']);
