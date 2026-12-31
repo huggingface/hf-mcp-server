@@ -94,6 +94,16 @@ If you prefer to use configure manually or specify an Authorization Token, use t
 ```
 </details>
 
+<details>
+<summary>Install in <b>Automatio</b></summary>
+<br />
+
+1. In Automatio, open **Integrations > MCP** and click **Add by URL**.
+2. Enter `Hugging Face` as the name and `https://huggingface.co/mcp?login` as the URL.
+3. Keep **Sign in with the provider (OAuth)**, click **Save and continue** and sign in to Hugging Face.
+
+</details>
+
 Once installed, built-in tools are automatically enabled based on your token's permissions and scopes (anonymous callers receive read-only discovery tools; authenticated tokens receive write, repo creation, and Jobs/Sandbox tools according to their granted scopes). Note that the combined legacy `hf_jobs` tool requires jobs write capability, whereas the PTC profile (`?bouquet=ptc`) exposes read-only job listing/inspection tools (`hf_jobs_list`, `hf_job_get`, `hf_job_logs`) to read-only tokens. Navigate to https://huggingface.co/settings/mcp to manage your MCP setup.
 
 Use `?gradio=none` or the `x-mcp-gradio: none` header to skip saved Gradio Spaces and disable `dynamic_space` invocation. `none` takes precedence over other values.
