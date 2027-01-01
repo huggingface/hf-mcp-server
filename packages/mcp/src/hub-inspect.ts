@@ -128,10 +128,15 @@ export class HubInspectTool {
 		let timedOut = false;
 		// A lookup that failed for another reason than "not found" (auth, rate
 		// limit, server error) must not be reported as a missing repo.
+		// The Hub answers 401 both for a repo that does not exist and for one the
+		// token cannot see, so a 401/403 cannot be told apart from "not found".
 		let failure: Error | undefined;
+		let denied = false;
 		const noteFailure = (error: unknown) => {
 			timedOut ||= isLookupTimeout(error);
-			if (!failure && !timedOut && error instanceof Error && !isNotFound(error)) failure = error;
+			if (timedOut || !(error instanceof Error) || isNotFound(error)) return;
+			if (isAuthDenied(error)) denied = true;
+			else failure ??= error;
 		};
 
 		try {
@@ -161,6 +166,11 @@ export class HubInspectTool {
 			}
 			if (failure) {
 				throw new Error(`Could not look up repo '${repoId}': ${failure.message}`, { cause: failure });
+			}
+			if (denied) {
+				throw new Error(
+					`Could not find repo '${repoId}' as model, dataset, or space, or it is private and needs a token with access to it.`
+				);
 			}
 			throw new Error(`Could not find repo '${repoId}' as model, dataset, or space.`);
 		}
@@ -262,6 +272,13 @@ function isNotFound(error: Error): boolean {
 	const inner = error.cause instanceof Error ? error.cause : error;
 	if (inner instanceof HubApiError) return inner.statusCode === 404 || /not found/i.test(inner.message);
 	return /not found/i.test(error.message);
+}
+
+function isAuthDenied(error: Error): boolean {
+	// Model and dataset details wrap a 401/403 as "Authentication required ...";
+	// spaceInfo throws the HubApiError itself.
+	const inner = error.cause instanceof Error ? error.cause : error;
+	return inner instanceof HubApiError && (inner.statusCode === 401 || inner.statusCode === 403);
 }
 
 function normalizeOperations(operations: readonly HubInspectOperation[] | undefined): HubInspectOperation[] {

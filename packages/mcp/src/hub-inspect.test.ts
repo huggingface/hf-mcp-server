@@ -148,6 +148,21 @@ describe('HubInspectTool auto-detection', () => {
 		expect(result.formatted).toContain("Could not look up repo 'org/repo': Internal Error");
 	});
 
+	it('does not call a 401 a lookup failure, since the Hub also answers 401 for a missing repo', async () => {
+		const denied = (kind: string) =>
+			new HubApiError(`https://huggingface.co/api/${kind}/org/repo`, 401, undefined, 'Invalid username or password.');
+		vi.mocked(modelInfo).mockRejectedValueOnce(denied('models'));
+		vi.mocked(datasetInfo).mockRejectedValueOnce(denied('datasets'));
+		vi.mocked(spaceInfo).mockRejectedValueOnce(denied('spaces'));
+
+		const result = await new HubInspectTool().inspect({ repo_ids: ['org/repo'] });
+
+		expect(result.formatted).toContain(
+			"Could not find repo 'org/repo' as model, dataset, or space, or it is private and needs a token with access to it."
+		);
+		expect(result.formatted).not.toContain('Could not look up');
+	});
+
 	it('still reports not found when all three lookups miss', async () => {
 		const missing = new Error('Repository not found');
 		vi.mocked(modelInfo).mockRejectedValueOnce(missing);
