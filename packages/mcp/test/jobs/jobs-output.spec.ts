@@ -351,6 +351,26 @@ describe('HF Jobs structured output', () => {
 		expect(JSON.stringify(result)).not.toContain('real-secret');
 	});
 
+	it('filters ps by the requested status without requiring all', async () => {
+		vi.spyOn(JobsApiClient.prototype, 'listJobs').mockResolvedValue([
+			{ ...job, id: 'job-running', status: { stage: 'RUNNING' } },
+			{ ...job, id: 'job-failed', status: { stage: 'ERROR' } },
+			{ ...job, id: 'job-complete', status: { stage: 'COMPLETED' } },
+		]);
+		const ps = async (args: Record<string, unknown>) => {
+			const result = await new HfJobsTool('token', true).execute({ operation: 'ps', args });
+			const outcome = result.structuredContent.outcome;
+			return { text: result.formatted, ids: outcome.kind === 'jobs' ? outcome.jobs.map(({ id }) => id) : undefined };
+		};
+
+		expect((await ps({ status: 'ERROR' })).ids).toEqual(['job-failed']);
+		expect((await ps({ status: 'completed' })).ids).toEqual(['job-complete']);
+		expect((await ps({ status: 'ERROR', all: true })).ids).toEqual(['job-failed']);
+		expect((await ps({})).ids).toEqual(['job-running']);
+		expect((await ps({ all: true })).ids).toEqual(['job-running', 'job-failed', 'job-complete']);
+		expect(await ps({ status: 'CANCELED' })).toEqual({ text: 'No jobs found with status "CANCELED".', ids: [] });
+	});
+
 	it('returns a sanitized scheduled job and acknowledgement outcomes', async () => {
 		vi.spyOn(JobsApiClient.prototype, 'getScheduledJob').mockResolvedValue({
 			...scheduledJob,

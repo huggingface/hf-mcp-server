@@ -287,7 +287,7 @@ export const uvArgsSchema = submissionArgsSchema.safeExtend({
 // PS command args
 export const psArgsSchema = commonArgsSchema.extend({
 	labels: jobLabelsSchema.optional().describe('Match all supplied labels.'),
-	all: z.boolean().optional().default(false).describe('Show all jobs (default: only running)'),
+	all: z.boolean().optional().default(false).describe('Show all jobs (default: only running, unless status is set)'),
 	status: z.string().optional().describe('Filter by status ("RUNNING", "COMPLETED", "CANCELED", "ERROR", "DELETED")'),
 });
 
