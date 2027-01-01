@@ -14,15 +14,12 @@ export async function psCommand(args: PsArgs, client: JobsApiClient): Promise<Jo
 	// Filter jobs
 	let jobs = allJobs;
 
-	// Default: show only running jobs unless --all is specified
-	if (!args.all) {
-		jobs = jobs.filter((job) => job.status.stage === 'RUNNING');
-	}
-
-	// Apply status filter if specified
-	if (args.status) {
-		const statusFilter = args.status.toUpperCase();
+	// An explicit status replaces the default of showing only running jobs
+	const statusFilter = args.status?.toUpperCase();
+	if (statusFilter) {
 		jobs = jobs.filter((job) => job.status.stage.toUpperCase().includes(statusFilter));
+	} else if (!args.all) {
+		jobs = jobs.filter((job) => job.status.stage === 'RUNNING');
 	}
 
 	// Format as markdown table
@@ -30,7 +27,11 @@ export async function psCommand(args: PsArgs, client: JobsApiClient): Promise<Jo
 
 	if (jobs.length === 0) {
 		return {
-			formatted: args.all ? 'No jobs found.' : 'No running jobs found. Use `{"args": {"all": true}}` to show all jobs.',
+			formatted: statusFilter
+				? `No jobs found with status "${statusFilter}".`
+				: args.all
+					? 'No jobs found.'
+					: 'No running jobs found. Use `{"args": {"all": true}}` to show all jobs.',
 			outcome: {
 				kind: 'jobs',
 				jobs: [],
