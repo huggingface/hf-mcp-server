@@ -2,7 +2,7 @@ import { z } from 'zod';
 import type { ToolResult } from './types/tool-result.js';
 import { ModelDetailTool } from './model-detail.js';
 import { DatasetDetailTool } from './dataset-detail.js';
-import { spaceInfo, type SpaceRuntime } from '@huggingface/hub';
+import { HubApiError, spaceInfo, type SpaceRuntime } from '@huggingface/hub';
 import { createTimeoutFetch } from './network/safe-fetch.js';
 import { escapeMarkdown, formatDate } from './utilities.js';
 import { DatasetViewerInspector } from './dataset-viewer-inspect.js';
@@ -126,31 +126,41 @@ export class HubInspectTool {
 		// Auto-detect: attempt all three and aggregate. The same id may exist for multiple types.
 		const matches: string[] = [];
 		let timedOut = false;
+		// A lookup that failed for another reason than "not found" (auth, rate
+		// limit, server error) must not be reported as a missing repo.
+		let failure: Error | undefined;
+		const noteFailure = (error: unknown) => {
+			timedOut ||= isLookupTimeout(error);
+			if (!failure && !timedOut && error instanceof Error && !isNotFound(error)) failure = error;
+		};
 
 		try {
 			const r = await this.modelDetail.getDetails(repoId);
 			matches.push(`**Type: Model**\n\n${r.formatted}`);
 		} catch (error) {
-			timedOut ||= isLookupTimeout(error);
+			noteFailure(error);
 		}
 
 		try {
 			const r = await this.datasetDetail.getDetails(repoId);
 			matches.push(`**Type: Dataset**\n\n${r.formatted}`);
 		} catch (error) {
-			timedOut ||= isLookupTimeout(error);
+			noteFailure(error);
 		}
 
 		try {
 			const r = await this.getSpaceDetails(repoId);
 			matches.push(`**Type: Space**\n\n${r}`);
 		} catch (error) {
-			timedOut ||= isLookupTimeout(error);
+			noteFailure(error);
 		}
 
 		if (matches.length === 0) {
 			if (timedOut) {
 				throw new Error(`Lookup for repo '${repoId}' timed out. Please retry or specify repo_type.`);
+			}
+			if (failure) {
+				throw new Error(`Could not look up repo '${repoId}': ${failure.message}`, { cause: failure });
 			}
 			throw new Error(`Could not find repo '${repoId}' as model, dataset, or space.`);
 		}
@@ -244,6 +254,14 @@ function isLookupTimeout(error: unknown): boolean {
 		error instanceof Error &&
 		(error.name === 'TimeoutError' || (error.cause instanceof Error && error.cause.name === 'TimeoutError'))
 	);
+}
+
+function isNotFound(error: Error): boolean {
+	// Model and dataset details wrap the SDK error with a "not found" message;
+	// spaceInfo throws the HubApiError itself.
+	const inner = error.cause instanceof Error ? error.cause : error;
+	if (inner instanceof HubApiError) return inner.statusCode === 404 || /not found/i.test(inner.message);
+	return /not found/i.test(error.message);
 }
 
 function normalizeOperations(operations: readonly HubInspectOperation[] | undefined): HubInspectOperation[] {

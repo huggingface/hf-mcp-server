@@ -1,5 +1,5 @@
 import { describe, expect, it, vi } from 'vitest';
-import { datasetInfo, modelInfo, spaceInfo } from '@huggingface/hub';
+import { datasetInfo, HubApiError, modelInfo, spaceInfo } from '@huggingface/hub';
 import { HUB_REPO_DETAILS_TOOL_CONFIG, HubInspectTool } from './hub-inspect.js';
 
 vi.mock(import('@huggingface/hub'), async (importOriginal) => ({
@@ -113,6 +113,39 @@ describe('HubInspectTool auto-detection', () => {
 
 		expect(result.resultsShared).toBe(1);
 		expect(result.formatted).toContain('**Type: Space**');
+	});
+
+	it('reports a failed lookup rather than a missing repo', async () => {
+		const limited = (kind: string) =>
+			new HubApiError(`https://huggingface.co/api/${kind}/org/repo`, 429, undefined, 'Too Many Requests');
+		vi.mocked(modelInfo).mockRejectedValueOnce(limited('models'));
+		vi.mocked(datasetInfo).mockRejectedValueOnce(limited('datasets'));
+		vi.mocked(spaceInfo).mockRejectedValueOnce(limited('spaces'));
+
+		const result = await new HubInspectTool().inspect({ repo_ids: ['org/repo'] });
+
+		expect(result.resultsShared).toBe(0);
+		expect(result.formatted).toContain("Could not look up repo 'org/repo'");
+		expect(result.formatted).toContain('Too Many Requests');
+		expect(result.formatted).not.toContain('Could not find repo');
+	});
+
+	it('reports a server error even when the other lookups miss', async () => {
+		const missing = new HubApiError(
+			'https://huggingface.co/api/models/org/repo',
+			404,
+			undefined,
+			'Repository not found'
+		);
+		vi.mocked(modelInfo).mockRejectedValueOnce(missing);
+		vi.mocked(datasetInfo).mockRejectedValueOnce(new Error('Repository not found'));
+		vi.mocked(spaceInfo).mockRejectedValueOnce(
+			new HubApiError('https://huggingface.co/api/spaces/org/repo', 500, undefined, 'Internal Error')
+		);
+
+		const result = await new HubInspectTool().inspect({ repo_ids: ['org/repo'] });
+
+		expect(result.formatted).toContain("Could not look up repo 'org/repo': Internal Error");
 	});
 
 	it('still reports not found when all three lookups miss', async () => {
